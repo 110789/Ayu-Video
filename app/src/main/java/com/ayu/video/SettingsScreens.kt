@@ -1432,23 +1432,66 @@ fun AboutSettings() {
             if (Repo.importedInfo.value == aboutInfo) Repo.importedInfo.value = ""
         }
     }
-    LaunchedEffect(updateNote) {
-        if (updateNote.isNotEmpty()) {
-            val note = updateNote
-            delay(3000)
-            if (updateNote == note) updateNote = ""
-        }
-    }
-    // v1.0.11：软件版本不要第二个页面——版本号直接显示在这一行右侧，
-    // 点这一行就是检查更新，结果当场写进下面的提示行。
-    // 诚实说明：本 App 还没有发布更新的服务器/仓库地址，
-    // 没法真的联网比对版本；不要假装“已是最新版本”。
+    // v1.0.115 软件内更新：点版本行查 GitHub 最新 Release，有新版
+    // 显示下载安装行；提示不再 3 秒消失（下载进度要看得见）。
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var pendingUpdate by remember { mutableStateOf<AppUpdate.Release?>(null) }
+    var downloading by remember { mutableStateOf(false) }
     MenuRow(
         "软件版本", null,
-        trail = "v${BuildConfig.VERSION_NAME}",
+        trail = if (checking) "检查中…" else "v${BuildConfig.VERSION_NAME}",
     ) {
-        updateNote =
-            "暂无更新服务：本 App 尚未发布到更新仓库，无法联网比对版本。当前版本 v${BuildConfig.VERSION_NAME}。"
+        if (checking || downloading) return@MenuRow
+        checking = true
+        updateNote = "正在检查更新…"
+        scope.launch(Dispatchers.IO) {
+            try {
+                val rel = AppUpdate.checkLatest()
+                withContext(Dispatchers.Main) {
+                    checking = false
+                    if (rel.hasUpdate) {
+                        pendingUpdate = rel
+                        updateNote = "发现新版 v${rel.version}（当前 v${BuildConfig.VERSION_NAME}）"
+                    } else {
+                        pendingUpdate = null
+                        updateNote = "已是最新版本 v${BuildConfig.VERSION_NAME}"
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    checking = false
+                    updateNote = "检查更新失败：${e.message ?: "网络异常"}"
+                }
+            }
+        }
+    }
+    pendingUpdate?.let { rel ->
+        MenuRow(
+            if (downloading) "下载中…" else "下载并安装 v${rel.version}", null,
+            trail = if (rel.apkSize > 0) "%.1f MB".format(rel.apkSize / 1048576.0) else null,
+        ) {
+            if (downloading) return@MenuRow
+            downloading = true
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val (apk, sameSigner) = AppUpdate.download(ctx, rel) { pct ->
+                        scope.launch(Dispatchers.Main) { updateNote = "下载中 $pct%" }
+                    }
+                    withContext(Dispatchers.Main) {
+                        downloading = false
+                        updateNote = if (sameSigner) "下载完成，打开安装器…"
+                            else "下载完成。注意：此包签名与当前不同，覆盖安装会被拒，需先备份源与收藏、卸载旧版再装。"
+                        AppUpdate.install(ctx, apk)
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        downloading = false
+                        updateNote = "下载失败：${e.message ?: "网络异常"}"
+                    }
+                }
+            }
+        }
     }
     // v1.0.37：玻璃效果演示入口已删（用户 2026-12-08 17:48 纠正：
     // 玻璃按 v1.0.34 静态磨砂，演示页与 Haze 一并去掉）。

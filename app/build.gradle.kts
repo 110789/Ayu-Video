@@ -17,8 +17,8 @@ android {
         applicationId = "com.ayu.video"
         minSdk = 26
         targetSdk = 37
-        versionCode = 115
-        versionName = "1.0.114"
+        versionCode = 116
+        versionName = "1.0.115"
         // v1.0.31：Ijk 已整包移除（见下）；只留 arm64-v8a 一个 ABI
         // （quickjs-android 的 .so 也只留 arm64，包瘦、用户手机就是 arm64）。
         ndk {
@@ -33,18 +33,18 @@ android {
     }
 
     signingConfigs {
-        // 固定签名：用工程目录下的 debug.keystore（2026-12-09 从 /root/.android
-        // 拷过来，指纹与已发 v1.0.49 一致，之后各版都用它）。
-        // 千万别用默认 debug 配置：默认密钥在 /root/.android/debug.keystore，
-        // 虚拟机一换就被清空重建，1.0.46/47/48/49 四个版签名各不相同、装不上旧版。
-        // 这个文件不要删、不要提交到公开仓库（.gitignore 已排除），丢了就再也
-        // 签不出同一签名，之后每版都得卸载重装。
+        // 可移植签名：工程根目录有固定 debug.keystore 时用它（本地已发版同签名、
+        // 可覆盖安装；该文件不进公开仓库，.gitignore 已排除）。
+        // 没有时（如 GitHub CI）回退 Android 默认 debug 签名，release 仍开 R8，
+        // 只是签名与已发版不同、覆盖安装前需备份并卸载旧版。
         // 注意：必须用 rootProject.file——file() 相对 app/ 解析，找不到根目录的 keystore。
-        create("pinned") {
-            storeFile = rootProject.file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (rootProject.file("debug.keystore").exists()) {
+            create("pinned") {
+                storeFile = rootProject.file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
@@ -52,14 +52,14 @@ android {
         release {
             // v1.0.12 瘦身：开 R8（minify + shrinkResources）。1.0.11 是 debug 包、
             // isMinifyEnabled=false，28,590 个类全打进去，dex 61MB。
-            // 签名用上面 pinned（工程内固定 debug.keystore），可直接覆盖安装；
-            // 上架 Play 才需正式密钥，见 Ayu-go 的同款结论。
+            // 签名：有固定 keystore 用 pinned，没有用默认 debug（见上 signingConfigs）。
             // 注意：蜘蛛运行时是 DexClassLoader 动态加载外部 jar，R8 看不见
             // 它的调用点——proguard-rules.pro 里对 com.github.catvod.**、
             // okhttp3/okio 做了 keep，不要动那些规则。
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("pinned")
+            signingConfig = signingConfigs.findByName("pinned")
+                ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -1,5 +1,7 @@
 name: Build
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,8 +17,39 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.4.1'
-      - run: gradle assembleRelease --no-daemon || gradle assembleDebug --no-daemon
+      # CI 签名密钥缓存复用：每次现生成会换签名，软件内更新覆盖装不了
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: ayu-video-debug-keystore-v1
+      - name: Ensure debug keystore
+        run: |
+          if [ ! -f ~/.android/debug.keystore ]; then
+            mkdir -p ~/.android
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      # 只编 Release（开 R8），失败就失败，不回退 debug 包
+      - run: gradle assembleRelease --no-daemon
+      - name: Read version
+        id: ver
+        run: |
+          V=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          cp app/build/outputs/apk/release/*.apk "Ayu-Video-v$V.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: apk
-          path: app/build/outputs/apk/**/*.apk
+          name: Ayu-Video-release-apk
+          path: Ayu-Video-v*.apk
+          if-no-files-found: error
+      # 自动发 Release 带 APK，软件内更新查这里；同版本重跑覆盖附件
+      - name: Publish Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Ayu-Video v${{ steps.ver.outputs.version }}
+          files: Ayu-Video-v*.apk
+          fail_on_unmatched_files: true
