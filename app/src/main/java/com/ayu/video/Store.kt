@@ -5553,13 +5553,28 @@ internal fun probeChannelKey(url: String, headers: Map<String, String>): String 
         // 演示片本身在 videos 列表里，能查到就是用户主动在看演示片，
         // 允许写入（旧守卫不分两种情况，合法演示片观看记录永远写不进去）。
         if (videoId == "v01" && (t.isEmpty() || t == "星河长明") && videoByIdOrNull(videoId) == null) return
-        history[videoId] = HistoryEntry(videoId, pos, durMs, ep.coerceAtLeast(1), t, p, System.currentTimeMillis(), ty, ge)
+        // v1.0.118：saveHistory 的调用点都已核过影片+集身份（播放器
+        // 引擎身份守卫 / 内嵌交接同片同集），新写入一律标已核验。
+        history[videoId] = HistoryEntry(videoId, pos, durMs, ep.coerceAtLeast(1), t, p, System.currentTimeMillis(), ty, ge, identityVerified = true)
         // v1052 part7 P1-01：写入即按上限修剪（只留最近 500 条，淘汰最旧）。
         if (history.size > HISTORY_MAX_SIZE) {
             val keep = pruneHistoryToLimit(history.toMap()).keys
             history.keys.filter { it !in keep }.forEach { history.remove(it) }
         }
         refreshLastWatchedId()
+        persistHistoryThrottled()
+    }
+
+    /** v1.0.118：清掉一条未核验旧断点的续播位置（真实时长核对
+     * 不通过，判定为旧版串位污染）——保留标题/海报/集号供历史列表，
+     * 位置清零，以后不再拿它续播。已核验记录不动。 */
+    fun invalidateHistoryResume(videoId: String, actualDurMs: Long) {
+        val old = history[videoId] ?: return
+        if (old.identityVerified || old.posMs <= 0L) return
+        history[videoId] = old.copy(
+            posMs = 0L,
+            durMs = if (actualDurMs > 0L) actualDurMs else old.durMs,
+        )
         persistHistoryThrottled()
     }
 
@@ -6176,6 +6191,8 @@ internal fun historyEntryToJson(e: HistoryEntry): JSONObject =
         .put("title", e.title).put("pic", e.pic).put("watchedAtMs", e.watchedAtMs)
         // v1.0.70：type/genre 新增，老记录读盘时缺字段默认空（见下）。
         .put("type", e.type).put("genre", e.genre)
+        // v1.0.118：断点身份核验标记；旧记录无此字段读盘为 false。
+        .put("verified", e.identityVerified)
 
 internal fun historyEntryFromJson(id: String, o: JSONObject): HistoryEntry =
     HistoryEntry(
@@ -6192,6 +6209,7 @@ internal fun historyEntryFromJson(id: String, o: JSONObject): HistoryEntry =
         // v1.0.70：type/genre 是新增的，老记录没有就默认空（按未知处理）
         o.optString("type", ""),
         o.optString("genre", ""),
+        o.optBoolean("verified", false),
     )
 
 // v1.0.44 P2-0：ResumeDisplay 与 resolveResumeDisplay 已删——“继续观看”卡

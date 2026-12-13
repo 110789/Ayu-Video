@@ -2738,7 +2738,7 @@ fun DetailScreen(mod: Modifier, id: String, autoPlay: Boolean = false, onBack: (
         // 见 resumeStartMs；与 MainActivity onPlay 同口径）。
         val startForThisPlay = startMsOverride ?: run {
             val h = Repo.history[id]
-            resumeStartMs(h?.posMs ?: 0L, h?.durMs ?: 0L, h?.ep ?: -1, epIndex, AppSettings.playRememberProgress.value)
+            resumeStartMs(h?.posMs ?: 0L, h?.durMs ?: 0L, h?.ep ?: -1, epIndex, AppSettings.playRememberProgress.value, h?.identityVerified == true)
         }
         if (!isMac && !isSpider && v.playPage.isEmpty()) {
             // v1.0.45：演示片/无播放页的影片也走内嵌（直链为空时 PlayerScreen

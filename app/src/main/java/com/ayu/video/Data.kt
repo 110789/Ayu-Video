@@ -277,6 +277,10 @@ data class HistoryEntry(
     val watchedAtMs: Long = 0,
     val type: String = "",
     val genre: String = "",
+    /** v1.0.118：断点来源是否经影片+集身份核验。旧版记录无此字段，
+     * 读盘为 false——旧版串位可能把上一部的位置写进这一部，旧断点
+     * 不直接续播，须等真实时长核对通过才用（见 legacyResumeSeekMs）。 */
+    val identityVerified: Boolean = false,
 )
 
 /** v1.0.43 P1-5：收藏的标题/海报快照——收藏只存 id 时，重启后在线片查不到

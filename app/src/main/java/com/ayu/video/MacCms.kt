@@ -478,8 +478,10 @@ object MacCms {
         for (it in items) {
             val id = it.id.trim()
             val name = it.name.trim()
-            if (id.isEmpty() && name.isEmpty()) continue
-            if (id.isNotEmpty() && !seenIds.add(id)) continue
+            // v1.0.118：无 vod_id 的条目直接丢弃——留着会让同源所有
+            // 空 id 影片共用一个 mac:<源>: 身份，历史断点/详情互相串。
+            if (id.isEmpty()) continue
+            if (!seenIds.add(id)) continue
             if (name.isNotEmpty() && it.pic.trim().isNotEmpty()) {
                 val key = name.lowercase() + "\u0001" + it.pic.trim().lowercase() +
                     "\u0001" + it.year.trim()

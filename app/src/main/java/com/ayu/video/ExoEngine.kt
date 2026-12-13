@@ -109,7 +109,7 @@ import java.io.File
  * - 下一集预加载：DefaultPreloadManager，目标状态“已加载 10 秒”
  *   （STAGE_LOADED_FOR_DURATION_MS, 10_000），只点播、只预加载一集；
  * - 解码器预热：DefaultRenderersFactory.experimentalSetEnableMediaCodecVideoRendererPrewarming(true)；
- * - 磁盘缓存：SimpleCache（cacheDir/exo_cache，128MB LRU），只点播
+ * - 磁盘缓存：SimpleCache（cacheDir/exo_cache，40MB LRU；与 http_cache 10MB 合计解析缓存上限 50MB，超限自动删旧），只点播
  *   VOD 走缓存——直播不走（直播 m3u8 列表缓存了会拿旧节目单，断流）；
  * - HLS 请求头直注：每集请求头随 MediaItem 的 RequestMetadata extras
  *   走（referer + headers JSON），工厂在 createMediaSource(item) 里读
@@ -240,7 +240,9 @@ internal class SplitLoadControl(
 
 object ExoPlayerHolder {
     private const val PRELOAD_DURATION_MS = 10_000L
-    private const val CACHE_MAX_BYTES = 128L * 1024 * 1024
+    // v1.0.119：解析缓存上限 50MB = exo_cache 40MB + http_cache 10MB
+    // （AppHttp.HTTP_CACHE_MAX_BYTES），两边都 LRU 超限自动删旧。
+    internal const val CACHE_MAX_BYTES = 40L * 1024 * 1024
 
     @Volatile
     private var player: ExoPlayer? = null
@@ -283,7 +285,7 @@ object ExoPlayerHolder {
 
     /**
      * v1052 part7 P2-11：Exo 磁盘缓存记账大小——Cache.cacheSpace 是 SimpleCache
-     * 自身维护的已用字节数，不走目录 walk；缓存未建时 0。磁盘限额本身不动（128MB）。
+     * 自身维护的已用字节数，不走目录 walk；缓存未建时 0。磁盘限额 40MB（v1.0.119 解析合计 50MB）。
      */
     @Synchronized
     fun cacheSizeBytes(): Long = try { cache?.cacheSpace ?: 0L } catch (_: Exception) { 0L }

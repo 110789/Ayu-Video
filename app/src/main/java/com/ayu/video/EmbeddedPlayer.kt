@@ -40,8 +40,37 @@ fun resumeStartMs(
     histEp: Int,
     ep: Int,
     rememberProgress: Boolean,
+    identityVerified: Boolean = true,
 ): Long =
-    if (rememberProgress && histEp == ep) computeHandoverStartMs(histPosMs, histDurMs) else 0L
+    // v1.0.118：未核验的旧断点不直接续播——旧版串位写入的污染断点
+    // 与合法旧断点在存储上无法区分，只能等真实时长核对（下条）。
+    if (rememberProgress && identityVerified && histEp == ep) {
+        computeHandoverStartMs(histPosMs, histDurMs)
+    } else 0L
+
+/**
+ * v1.0.118：旧断点（未核验）延迟核对（纯函数，可单测）——起播先从
+ * 头播，真实总时长出来后才判：同集、记住进度开、标题相符（或旧记录
+ * 无标题）、旧记录总时长与真实时长相差不超过 max(3 秒, 1%) 时，
+ * 才返回旧断点位置供 seek；否则 0（调用方清掉这条污染断点）。
+ * 旧版串位把上一部的位置+时长写进这一部，时长对不上即被拦下；
+ * 合法旧断点时长相符，照常续播，不一刀切清掉用户断点。
+ */
+fun legacyResumeSeekMs(
+    histPosMs: Long,
+    histDurMs: Long,
+    histEp: Int,
+    ep: Int,
+    rememberProgress: Boolean,
+    actualDurMs: Long,
+    titleMatches: Boolean,
+): Long {
+    if (!rememberProgress || histEp != ep || !titleMatches) return 0L
+    if (actualDurMs <= 0L || histDurMs <= 0L) return 0L
+    val tolerance = maxOf(3_000L, actualDurMs / 100L)
+    if (kotlin.math.abs(histDurMs - actualDurMs) > tolerance) return 0L
+    return computeHandoverStartMs(histPosMs, actualDurMs)
+}
 
 /** v1.0.45：内嵌播放器的返回路由（纯函数，可单测）——面板开着先关面板， 否则返回键交给详情页（退出详情页并停播），内嵌本身不拦截返回。 */
 enum class EmbeddedBackAction { CLOSE_PANEL, EXIT_DETAIL }
@@ -105,6 +134,11 @@ object InlineHandover {
     /** 同一片同集的位置（毫秒），对不上返回 null（调用方按断点规则/从头播）。 */
     fun positionFor(videoId: String, episode: Int): Long? =
         if (this.videoId == videoId && this.episode == episode) positionMs else null
+
+    /** v1.0.118：同片同集的总时长，对不上返回 0——时长也必须认身份，
+     * 不能拿上一部的 durationMs 去算这一部的交接位置。 */
+    fun durationFor(videoId: String, episode: Int): Long =
+        if (this.videoId == videoId && this.episode == episode) durationMs else 0L
 
     fun clear() {
         videoId = ""

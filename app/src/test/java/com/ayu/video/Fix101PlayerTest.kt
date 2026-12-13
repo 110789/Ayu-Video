@@ -170,7 +170,7 @@ class Fix101PlayerTest {
         assertTrue(shouldPreloadResolve(isDirectFormat = false, cacheHit = true))
         assertFalse(shouldPreloadResolve(isDirectFormat = false, cacheHit = false))
         assertFalse(
-            preloadCacheKey("src1", 2, 0) == preloadCacheKey("src2", 2, 0),
+            preloadCacheKey("movie-a", "src1", 2, 0) == preloadCacheKey("movie-a", "src2", 2, 0),
         )
     }
 

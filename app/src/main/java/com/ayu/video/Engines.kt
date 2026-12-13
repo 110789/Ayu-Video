@@ -212,8 +212,11 @@ class SysEngine(
             // 否则 BUFFERING_END 晚到/不到时转圈一直转。
             lastBuffering = false
             cb.onBuffering(false)
-            if (pendingStartMs > 0) {
-                try { mp.seekTo(pendingStartMs.toInt()) } catch (_: Exception) {}
+            // v1.0.118：起播 seek 用完即清，不残留给下一次 load/重连。
+            val startAt = pendingStartMs
+            pendingStartMs = 0L
+            if (startAt > 0) {
+                try { mp.seekTo(startAt.toInt()) } catch (_: Exception) {}
             }
             try { mp.playbackParams = mp.playbackParams.setSpeed(pendingSpeed) } catch (_: Exception) {}
             // v1.0.43 P1-18：按 pendingPlayWhenReady 决定播还是停——加载中
@@ -277,9 +280,11 @@ class SysEngine(
             mp.prepareAsync()
             return true
         } catch (e: IllegalArgumentException) {
+            pendingStartMs = 0L
             cb.onError("该集没有可播放地址")
             return false
         } catch (e: Exception) {
+            pendingStartMs = 0L
             cb.onError("系统播放器初始化失败：${e.message ?: "未知错误"}")
             return false
         }

@@ -1,6 +1,8 @@
 package com.ayu.video
 
 import android.util.Log
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * v1.0.46：共享引擎持有者——内嵌（详情页/直播页小窗）与整页全屏播放器
@@ -183,6 +185,15 @@ object SharedEngineHolder {
     /** v1.0.46：当前 active 引擎已 load 的目标地址（playTarget.url，净化前）。 */
     @Volatile
     private var loadedTargetUrl: String? = null
+
+    /**
+     * v1.0.117：每个引擎实际 load 过的影片+集身份。共享引擎位置只属于
+     * 这个身份：新影片即使拿到同一引擎/同一地址，也不能复用旧位置，
+     * 必须按自己的起播位置重新 load。WeakHashMap 让已释放引擎随 GC
+     * 清掉；旧集引擎 dispose 存历史时仍能核对它自己的身份。
+     */
+    private val loadedIdentityByEngine: MutableMap<PlayEngine, Pair<String, Int>> =
+        Collections.synchronizedMap(WeakHashMap())
 
     @Volatile
     private var armedUrl: String = ""
@@ -408,19 +419,36 @@ object SharedEngineHolder {
 
     /** v1.0.46：load 成功后记下目标地址——复用时靠它跳过净化 + load。
      * v1.0.47：同时记看门狗计时起点 loadStartMs（随引擎走，不随 composable 走）。 */
-    fun markLoaded(engine: PlayEngine, targetUrl: String) {
+    fun markLoaded(
+        engine: PlayEngine,
+        targetUrl: String,
+        videoId: String = "",
+        episode: Int = 0,
+    ) {
         if (activeEngine === engine) {
             loadedTargetUrl = targetUrl.trim()
+            if (videoId.isNotEmpty()) loadedIdentityByEngine[engine] = videoId to episode
             loadStartMsValue = System.currentTimeMillis()
         }
     }
+
+    /** v1.0.117：这个引擎实际 load 过的身份是不是这部片这一集。 */
+    fun wasLoadedAs(engine: PlayEngine, videoId: String, episode: Int): Boolean =
+        videoId.isNotEmpty() && loadedIdentityByEngine[engine] == (videoId to episode)
 
     /** v1.0.47：看门狗计时起点（markLoaded 的时刻毫秒）；未记过返回 0。 */
     fun loadStartMs(): Long = loadStartMsValue
 
     /** v1.0.46：这个引擎是不是已经 load 过这个目标地址（复用时跳过 load 的判定）。 */
-    fun isLoadedWith(engine: PlayEngine, targetUrl: String): Boolean =
-        activeEngine === engine && loadedTargetUrl != null && loadedTargetUrl == targetUrl.trim()
+    fun isLoadedWith(
+        engine: PlayEngine,
+        targetUrl: String,
+        videoId: String = "",
+        episode: Int = 0,
+    ): Boolean =
+        activeEngine === engine && loadedTargetUrl != null &&
+            loadedTargetUrl == targetUrl.trim() &&
+            (videoId.isEmpty() || wasLoadedAs(engine, videoId, episode))
 
     /** v1.0.46：武装交接——内嵌点全屏前调，内嵌退出时凭它保留引擎。
      * v1.0.47：同时记武装时刻，takeArmed 凭它过期。 */

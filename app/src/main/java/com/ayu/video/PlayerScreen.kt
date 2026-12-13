@@ -123,6 +123,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -166,6 +167,12 @@ fun fmt(ms: Long): String {
     val sec = s % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
 }
+
+/** v1.0.119：进度条同行时间（用户选 B）——左当前时间、右总时长；
+ * 直播无总时长，左显示已播时长、右标“直播”；点播时长未知右显 --:--。 */
+internal fun seekTimeLabels(posMs: Long, durMs: Long, isLive: Boolean): Pair<String, String> =
+    if (isLive) fmt(posMs) to "直播"
+    else fmt(posMs) to if (durMs > 0L) fmt(durMs) else "--:--"
 
 val SPEEDS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
 
@@ -615,6 +622,50 @@ internal fun decideLoadStartMs(
     return entryStartMs
 }
 
+/**
+ * v1.0.117：起播位置按影片+集隔离（纯函数，可单测）——上一部拖到的
+ * 位置串到下一部，根因是首载也被判成“同集换源”：lastLoadEp 初值等于
+ * 进页集号，共享引擎里上一部的位置被 decideLoadStartMs 当成本集进度。
+ * 现在只有“本 PlayerScreen 已成功走过一次同影片同集 load”才算同集
+ * 换源/重试，可用引擎实时位置或同身份交接快照；首载、新影片、新集
+ * 一律不用旧引擎位置，只用与当前影片+集对得上的进页起播位置，或本片
+ * 本集自己的历史断点（ownHistoryStartMs，调用方按 resumeStartMs 算，
+ * 历史集号对不上即 0）。换集后切回历史集可续自己的断点；同集换线
+ * 仍保留当前进度。
+ */
+internal fun decideIsolatedLoadStartMs(
+    currentVideoId: String,
+    currentEp: Int,
+    lastLoadVideoId: String,
+    lastLoadEp: Int,
+    entryVideoId: String,
+    entryEp: Int,
+    entryStartMs: Long,
+    ownHistoryStartMs: Long,
+    enginePosMs: Long?,
+    handoverPosMs: Long?,
+): Long {
+    // v1.0.118：进页 startMs 不再无条件信任——它必须能被本片本集的
+    // 已核验历史断点或同身份交接快照佐证（正常入口的 startMs 正是
+    // 从这两处算的）；佐证不了的（旧页残留、污染历史算出的）一律
+    // 丢弃，只认本片自己的已核验断点，没有就从 0。
+    val entryCorroborated = entryStartMs > 0L &&
+        (entryStartMs == ownHistoryStartMs || entryStartMs == handoverPosMs)
+    val ownStartMs = if (entryVideoId == currentVideoId && entryEp == currentEp &&
+        entryCorroborated
+    ) {
+        entryStartMs
+    } else {
+        ownHistoryStartMs.coerceAtLeast(0L)
+    }
+    val sameIdentityAsLastLoad = lastLoadVideoId.isNotEmpty() &&
+        lastLoadVideoId == currentVideoId && lastLoadEp == currentEp
+    if (!sameIdentityAsLastLoad) return ownStartMs
+    if (enginePosMs != null && enginePosMs > 0L) return enginePosMs
+    if (handoverPosMs != null && handoverPosMs > 0L) return handoverPosMs
+    return ownStartMs
+}
+
 /** v1.0.101 P1-5：起播位置夹紧（纯函数）——直播恒 0（不串旧台
  * 位置）；点播夹到 [0, duration]，duration 未知只夹非负。 */
 internal fun clampLoadStartMs(isLive: Boolean, startMs: Long, durationMs: Long): Long =
@@ -633,8 +684,8 @@ internal fun triedResolvedKey(ep: Int, url: String): String =
 
 /** v1.0.101 P0-4：预加载缓存键带源身份（纯函数）——跨源后旧源
  * 预加载不能串给新源。 */
-internal fun preloadCacheKey(sourceKey: String, ep: Int, lineIdx: Int): String =
-    "$sourceKey\u0001$ep\u0001$lineIdx"
+internal fun preloadCacheKey(videoId: String, sourceKey: String, ep: Int, lineIdx: Int): String =
+    "$videoId\u0001$sourceKey\u0001$ep\u0001$lineIdx"
 
 /** v1.0.101 P0-3：手动换线夹集目标（纯函数）。 */
 internal fun manualLineTargetEp(curEp: Int, epCount: Int): Int =
@@ -1211,10 +1262,31 @@ fun PlayerScreen(
     val archiveVideoId = originalVideoId.ifEmpty { video.id }
     /** 存历史统一入口：ep 与 pos 同源（调用方保证），且 video.id 与原始
      * id 不一致时拒绝写入（回退演示片不许反写历史）。 */
-    fun saveHistoryIfValid(posMs: Long, durMs: Long, epNo: Int) {
-        if (!shouldSaveHistory(archiveVideoId, video.id)) return
+    fun saveHistoryIfValid(
+        posMs: Long,
+        durMs: Long,
+        epNo: Int,
+        historyEngine: PlayEngine? = null,
+        historyVideoId: String = archiveVideoId,
+    ) {
+        if (!shouldSaveHistory(historyVideoId, video.id)) return
+        // v1.0.117：共享引擎还没 load 本影片本集时，它的位置是上一部
+        // 的，绝不能存进本片历史（否则下次按自己的历史续播也会串）。
+        // 旧集引擎 dispose 时按它实际 load 过的身份存，仍可落旧集断点。
+        if (historyEngine != null &&
+            !SharedEngineHolder.wasLoadedAs(historyEngine, historyVideoId, epNo)
+        ) return
         try {
-            Repo.saveHistory(archiveVideoId, posMs, durMs, epNo, video.title, video.pic, video.type, video.genre)
+            // v1.0.118：标题/海报只在存的就是本页这部片时才带——按旧
+            // 身份存断点时带本页标题会把两部片的历史元数据串在一起。
+            val sameFilm = historyVideoId == archiveVideoId
+            Repo.saveHistory(
+                historyVideoId, posMs, durMs, epNo,
+                if (sameFilm) video.title else "",
+                if (sameFilm) video.pic else "",
+                if (sameFilm) video.type else "",
+                if (sameFilm) video.genre else "",
+            )
         } catch (_: Exception) {
         }
     }
@@ -1762,7 +1834,25 @@ fun PlayerScreen(
     var curEp by remember { mutableIntStateOf(ep) }
     // v1.0.47 P0-2：上一次 load 走的是哪一集——load effect 凭它判“同一集
     // 换源”（playTarget 变了但 curEp 没变）；load effect 内用完即更新。
-    var lastLoadEp by remember { mutableIntStateOf(ep) }
+    // v1.0.117：身份必须带影片 id 且首载为空——旧初值等于进页集号，
+    // 新影片/新集首载误判同集换源，共享引擎旧位置串成起播点。
+    var lastLoadVideoId by remember { mutableStateOf("") }
+    var lastLoadEp by remember { mutableIntStateOf(-1) }
+    // v1.0.117：进页 startMs 只属于进页那部片那一集；页内换集后不再
+    // 把它套到新集（新集只认自己的历史断点，没有就从 0）。
+    val entryVideoId = remember(archiveVideoId) { archiveVideoId }
+    val entryEp = remember(archiveVideoId) { ep }
+    // v1.0.118：同一 PlayerScreen 被复用播另一部片时（组合复用），
+    // 上一部的进度/拖动目标/lastLoad 身份全部清零，不许带进新片。
+    LaunchedEffect(archiveVideoId) {
+        lastLoadVideoId = ""
+        lastLoadEp = -1
+        pos = 0L
+        dur = 0L
+        dragSeekTarget = null
+    }
+    // v1.0.118：旧断点延迟核对只做一次（按影片+集记），见轮询处。
+    var legacyResumeAttemptedFor by remember { mutableStateOf("") }
     var curUrl by remember { mutableStateOf(directUrl) }
     var epLoading by remember { mutableStateOf(false) }
     // v1.0.43 P0-8：旧的 liveStallRetries / liveRetryNotBeforeMs 两个
@@ -2089,7 +2179,7 @@ fun PlayerScreen(
         // v1.0.101 P0-4：预加载键带源身份+线路。
         val sourceKeyAtSchedule = curSourceIdentity.sourceKey
         val lineAtSchedule = curLineIdx
-        val key = preloadCacheKey(sourceKeyAtSchedule, target, lineAtSchedule)
+        val key = preloadCacheKey(archiveVideoId, sourceKeyAtSchedule, target, lineAtSchedule)
         if (target == curEp || preloadCache.containsKey(key)) return
         val epAtSchedule = curEp
         preloadJob?.cancel()
@@ -2107,7 +2197,7 @@ fun PlayerScreen(
                 withContext(Dispatchers.Main) {
                     if (curSourceIdentity.sourceKey != sourceKeyAtSchedule) return@withContext
                     val entryLine = if (ep.lineIdx >= 0) ep.lineIdx else curLineIdx
-                    preloadCache[preloadCacheKey(sourceKeyAtSchedule, target, entryLine)] =
+                    preloadCache[preloadCacheKey(archiveVideoId, sourceKeyAtSchedule, target, entryLine)] =
                         PreloadEntry(ep.url, ep.referer, ep.headers, entryLine, sourceKeyAtSchedule)
                     // v1.0.33：Exo 路径再把下一集交给预加载器（目标“已加载
                     // 10 秒”，见 ExoPlayerHolder）——切集时 load() 直接
@@ -2176,7 +2266,13 @@ fun PlayerScreen(
         bufferedPct = 0
         // v1052 part1 P1-03：真正换集（target != 换集前集号）时暂停意图清零
         //（新集默认自动播）；同集 force 重试不走这里，暂停意图保留。
-        if (target != prevEp) userPaused = false
+        if (target != prevEp) {
+            userPaused = false
+            // v1.0.117：新集进度条从 0 起，不显示上一集拖到的位置。
+            pos = 0L
+            dur = 0L
+            dragSeekTarget = null
+        }
         // v1.0.24 网速埋点：新集重新计时（解析段起、首帧标志与缓冲计数清零）
         playStartMs = SystemClock.uptimeMillis()
         resolvedAtMs = playStartMs
@@ -2204,7 +2300,7 @@ fun PlayerScreen(
         // v1.0.13 第 7 点：预加载命中直接用，不再走解析（线路下标
         // 与源身份必须对得上，用户中途换线/跨源就作废重解）
         preloadCache.remove(
-            preloadCacheKey(curSourceIdentity.sourceKey, target, curLineIdx),
+            preloadCacheKey(archiveVideoId, curSourceIdentity.sourceKey, target, curLineIdx),
         )?.let { entry ->
             if (entry.lineIdx == curLineIdx &&
                 entry.sourceKey == curSourceIdentity.sourceKey
@@ -2926,7 +3022,7 @@ fun PlayerScreen(
                     if (!embedded && !isLive) {
                         val restoreStartMs = computeInlineRestoreStartMs(
                             InlineHandover.positionFor(archiveVideoId, curEp),
-                            InlineHandover.durationMs,
+                            InlineHandover.durationFor(archiveVideoId, curEp),
                             null,
                             null,
                         )
@@ -3183,6 +3279,10 @@ fun PlayerScreen(
     // 变时重建，闭包里的 curEp 会过期，ref 永远跟当前引擎走）。
     val engineEp = remember(engine) { curEp }
     val engineEpRef by rememberUpdatedState(engineEp)
+    // v1.0.117：引擎绑定身份（影片+集）——存历史/轮询快照只认引擎
+    // 实际 load 过的身份，共享引擎旧位置不记到新影片名下。
+    val engineVideoId = remember(engine) { archiveVideoId }
+    val engineVideoIdRef by rememberUpdatedState(engineVideoId)
     // v1.0.27 闪退修：当前引擎引用——load effect 在净化挂起后回来时
     // 校验，净化期间切台/换源重建了引擎，旧 effect 绝不能再往已释放
     // 的旧引擎上 load（原生层 use-after-free，直接闪退）。
@@ -3264,7 +3364,7 @@ fun PlayerScreen(
         // 复用时也不置 buffering（没有加载过程，转圈不该出现）；复用命中
         // 时不碰 firstFrameDone（修 4），500ms 轮询读到位置前进就置真，
         // 不误触发。
-        if (SharedEngineHolder.isLoadedWith(engine, playTarget.url)) {
+        if (SharedEngineHolder.isLoadedWith(engine, playTarget.url, archiveVideoId, curEp)) {
             // v1.0.47 P1-2/P1-3：复用时从引擎拉一次真实状态（只在复用分支做，
             // 新建分支走正常回调）——新屏的 playing/videoSize/bufferedPct/
             // buffering 都从 remember 初始值起步，引擎在播也不会再发一次
@@ -3371,25 +3471,48 @@ fun PlayerScreen(
             // 旧引擎仍在播，位置有效），读不到/为 0 时用 InlineHandover 快照
             //（新引擎刚建、位置还是 0）；换集/首播仍用进页 startMs。注意
             // startMs 也用于 ExoEngine.load 的 setMediaSource，同一处改。
-            val sameEpisode = curEp == lastLoadEp
+            val sameIdentityAsLastLoad = lastLoadVideoId == archiveVideoId && lastLoadEp == curEp
+            val ownHistory = Repo.history[archiveVideoId]
             val loadStartMs = clampLoadStartMs(
                 isLive,
-                decideLoadStartMs(
-                    sameEpisode,
-                    startMs,
-                    try { engine.position() } catch (_: Exception) { null },
-                    InlineHandover.positionFor(archiveVideoId, curEp),
+                decideIsolatedLoadStartMs(
+                    currentVideoId = archiveVideoId,
+                    currentEp = curEp,
+                    lastLoadVideoId = lastLoadVideoId,
+                    lastLoadEp = lastLoadEp,
+                    entryVideoId = entryVideoId,
+                    entryEp = entryEp,
+                    entryStartMs = startMs,
+                    ownHistoryStartMs = resumeStartMs(
+                        ownHistory?.posMs ?: 0L,
+                        ownHistory?.durMs ?: 0L,
+                        ownHistory?.ep ?: -1,
+                        curEp,
+                        playSettingsRemember,
+                        ownHistory?.identityVerified == true,
+                    ),
+                    // v1.0.118：引擎位置只在它实际 load 的就是本片本集
+                    // 时才传——load 失败/还没 load 时引擎里是上一部。
+                    enginePosMs = if (SharedEngineHolder.wasLoadedAs(engine, archiveVideoId, curEp)) {
+                        try { engine.position() } catch (_: Exception) { null }
+                    } else null,
+                    handoverPosMs = InlineHandover.positionFor(archiveVideoId, curEp),
                 ),
-                // 同集换源才用引擎时长夹紧（换集时引擎时长还是旧集）。
-                if (sameEpisode) {
+                // 同影片同集换源才用引擎时长夹紧（新片/新集时引擎时长还是旧的）。
+                if (sameIdentityAsLastLoad) {
                     try { engine.duration() } catch (_: Exception) { 0L }
                 } else 0L,
             )
-            lastLoadEp = curEp
             // v1.0.47 P1-1：load 返回 false（快速失败：Exo 不支持的协议、
             // setDataSource 抛异常等）时不 markLoaded——失败的 load 不许
             // 标成已加载，否则交接复用时跳过 load、播不了还一直转圈。
-            if (engine.load(playUrl, loadStartMs)) SharedEngineHolder.markLoaded(engine, playTarget.url)
+            // v1.0.118：lastLoad 身份也只在 load 成功后才记——失败时记
+            // 上会让重试误判同集换源，把引擎里上一部的位置当起播点。
+            if (engine.load(playUrl, loadStartMs)) {
+                lastLoadVideoId = archiveVideoId
+                lastLoadEp = curEp
+                SharedEngineHolder.markLoaded(engine, playTarget.url, archiveVideoId, curEp)
+            }
             // v1052 part1 P1-03：用户手动暂停后同集换源/重试起播——load 完
             // 立即暂停，暂停意图不丢（SysEngine 侧记 pendingPlayWhenReady，
             // Exo 侧 playWhenReady=false，起播前就刹住，不会闪播一帧）。
@@ -3403,7 +3526,7 @@ fun PlayerScreen(
                 //（见 computeInlineRestoreStartMs）。
                 val restoreStartMs = computeInlineRestoreStartMs(
                     InlineHandover.positionFor(archiveVideoId, curEp),
-                    InlineHandover.durationMs,
+                    InlineHandover.durationFor(archiveVideoId, curEp),
                     try { engine.position() } catch (_: Exception) { null },
                     try { engine.duration() } catch (_: Exception) { null },
                 )
@@ -3616,15 +3739,51 @@ fun PlayerScreen(
             } else if (!claimed) {
                 attachedTv = null
             }
+            // v1.0.117：共享引擎还没 load 本影片本集时，位置/时长是
+            // 上一部的——不写进本页进度条，也不写交接快照。已 load
+            // 同身份（同集换线/交接复用）才采用引擎实时位置。
+            val engineLoadedAsCurrent =
+                SharedEngineHolder.wasLoadedAs(engine, archiveVideoId, curEp)
             try {
-                pos = engine.position()
-                dur = engine.duration()
+                if (engineLoadedAsCurrent) {
+                    pos = engine.position()
+                    dur = engine.duration()
+                }
             } catch (_: IllegalStateException) {
                 break
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 break
+            }
+            // v1.0.118：旧断点延迟核对——未核验的旧记录起播时没用，
+            // 真实时长出来后核对：时长+标题相符才 seek 到旧断点并
+            // 标已核验；对不上判定旧版串位污染，清掉续播位置。
+            // 用户已经拖过/播过一段（pos 较大）就不抢位置。
+            if (engineLoadedAsCurrent && !isLive && dur > 0L) {
+                val attemptKey = "$archiveVideoId#$curEp"
+                if (legacyResumeAttemptedFor != attemptKey) {
+                    legacyResumeAttemptedFor = attemptKey
+                    val hist = Repo.history[archiveVideoId]
+                    if (hist != null && !hist.identityVerified && hist.posMs > 0L &&
+                        hist.ep == curEp
+                    ) {
+                        val seekMs = legacyResumeSeekMs(
+                            hist.posMs, hist.durMs, hist.ep, curEp,
+                            playSettingsRemember, dur,
+                            hist.title.isEmpty() ||
+                                MacCms.normalizeTitle(hist.title) ==
+                                MacCms.normalizeTitle(video.title),
+                        )
+                        if (seekMs > 0L && pos < seekMs - 2_000L && pos < 30_000L) {
+                            seeking = true
+                            try { engine.seekTo(seekMs) } catch (_: Exception) {}
+                            saveHistoryIfValid(seekMs, dur, curEp, engine, archiveVideoId)
+                        } else if (seekMs <= 0L) {
+                            try { Repo.invalidateHistoryResume(archiveVideoId, dur) } catch (_: Exception) {}
+                        }
+                    }
+                }
             }
             // v1.0.106：时长异常识别直播流（假时长几秒跑完）。
             if (!detectedLive && LiveStreamDetect.durationLooksLive(
@@ -3648,7 +3807,7 @@ fun PlayerScreen(
             // 首拍 pos=0/dur=0（还没起播），写进去会把同集换源/重试的旧进
             // 度清零（load effect 读快照当起播位置）；真正从头播时 dur>0
             // 已出，写 0 是对的。
-            if (!isLive && !detectedLive && (pos > 0L || dur > 0L)) {
+            if (engineLoadedAsCurrent && !isLive && !detectedLive && (pos > 0L || dur > 0L)) {
                 InlineHandover.note(archiveVideoId, curEp, pos, dur)
             }
             // v1.0.43 P2-17：网速采样并进本轮询——加载中才采样，加载结束清掉。
@@ -4097,7 +4256,7 @@ fun PlayerScreen(
                     // v1.0.43 P0-9：用当前引擎绑定的集号（engineEpRef）+ 当前
                     // 引擎的位置存档，ep 与 pos 同源；解析新集过程中切后台
                     // 也不存错集。P0-2：id 不一致时 saveHistoryIfValid 拒绝写入。
-                    saveHistoryIfValid(currentEngine.position(), currentEngine.duration(), engineEpRef)
+                    saveHistoryIfValid(currentEngine.position(), currentEngine.duration(), engineEpRef, currentEngine, engineVideoIdRef)
                 }
             }
             if (event == Lifecycle.Event.ON_STOP) {
@@ -4188,7 +4347,7 @@ fun PlayerScreen(
         onDispose {
             if (!isLive && playSettingsRemember) {
                 try {
-                    saveHistoryIfValid(engine.position(), engine.duration(), engineEp)
+                    saveHistoryIfValid(engine.position(), engine.duration(), engineEp, engine, engineVideoId)
                 } catch (_: Exception) {
                     // 播放器已释放/未就绪时取进度会抛异常，忽略即可，不要因此闪退
                 }
@@ -5378,12 +5537,13 @@ fun PlayerScreen(
                         if (embedded) {
                             PlayerSeekBarSection(
                                 posState, durState, bufferedPctState,
-                                thin = true,
+                                thin = true, isLive = effLive,
                                 onSeek = { ms -> if (!effLive) doSeek(ms) },
                             )
                         } else {
                             PlayerSeekBarSection(
                                 posState, durState, bufferedPctState,
+                                isLive = effLive,
                                 onSeek = { ms -> if (!effLive) doSeek(ms) },
                             )
                         }
@@ -5420,34 +5580,7 @@ fun PlayerScreen(
                                 // 比例：格文案即当前画面比例名（FongMi scale 格
                                 // 同款），点按开画面面板。
                                 FongMiControlCell(aspect) { togglePanel("aspect") }
-                                // 解码：名字 + 值一起显示（“解码 自动”）——
-                                // 以前只显示值“自动”，与播放器核心格的“自动”
-                                // 并排根本分不清（用户 2026-12-11）；点按
-                                // 循环档——接真实设置（setPlayDecodeMode）；同种
-                                // 引擎内改档不重建，下次解码器初始化时
-                                // DecodeModeSelector 按新档选。
-                                FongMiControlCell("解码 ${decodeModeLabel(decodeMode)}") {
-                                    val next = nextDecodeMode(decodeMode)
-                                    AppSettings.setPlayDecodeMode(next)
-                                    poke()
-                                }
-                                // v1.0.81：解码格与内核格之间多留 8dp（两格
-                                // 本来各 8dp 内边距、共 16dp，名字加值后更
-                                // 宽、看着挤），不挤成一团。
-                                Spacer(Modifier.width(8.dp))
-                                // 内核：名字 + 值一起显示（“内核 自动”，用户
-                                // 原话叫它“内核”，就用这个名）——以前只显示
-                                // 值“自动”，与解码格并排分不清；点按循环档
-                                // ——接真实设置（setPlayEngineMode），不是摆设；
-                                // 换档若翻转引擎种类（系统 ⇄ Exo）则
-                                // remember(playTarget, playerEpoch, engineKind)
-                                // 重建引擎（同集换源用 InlineHandover 快照续播，
-                                // v1.0.77 机制，逻辑不动）。
-                                FongMiControlCell("内核 ${engineModeLabel(engineMode)}") {
-                                    val next = nextEngineMode(engineMode)
-                                    AppSettings.setPlayEngineMode(next)
-                                    poke()
-                                }
+                                // v1.0.119：操作行去掉解码/内核（设置里保留），只留常用项。
                                 // 字幕：点按开字幕面板。
                                 FongMiControlCell("字幕") { togglePanel("subtitle") }
                             } else {
@@ -5468,27 +5601,7 @@ fun PlayerScreen(
                                 }
                                 // 比例：格文案即当前画面比例名，点按开画面面板。
                                 FongMiControlCell(aspect) { togglePanel("aspect") }
-                                // 解码：名字 + 值一起显示（“解码 自动”，见
-                                // 点播分支）——直播解码不受解码档限制（直播
-                                // Exo 构造时把 DecodeModeSelector 过滤关掉），
-                                // 点按只改档位设置并闪示，不谎称直播已按档解码。
-                                FongMiControlCell("解码 ${decodeModeLabel(decodeMode)}") {
-                                    val next = nextDecodeMode(decodeMode)
-                                    AppSettings.setPlayDecodeMode(next)
-                                    poke()
-                                }
-                                // v1.0.81：解码格与内核格之间多留 8dp（见点播分支）。
-                                Spacer(Modifier.width(8.dp))
-                                // 内核：名字 + 值一起显示（“内核 Exo/系统”，
-                                // 见点播分支）——直播实际内核（探针决定，Exo/
-                                // 系统）；点按循环核心档（档位持久化、对点播
-                                // 生效；直播内核由探针决定，闪示只陈述档位值，
-                                // 不谎称已切换）。
-                                FongMiControlCell("内核 ${if (useExoEngine) "Exo" else "系统"}") {
-                                    val next = nextEngineMode(engineMode)
-                                    AppSettings.setPlayEngineMode(next)
-                                    poke()
-                                }
+                                // v1.0.119：操作行去掉解码/内核（设置里保留），只留常用项。
                                 // 字幕：直播暂无字幕切换，诚实提示。
                                 FongMiControlCell("字幕") {
                                     poke()
@@ -6123,6 +6236,8 @@ fun SeekBar(
     trackHeight: Dp = 4.dp,
     touchHeight: Dp = 40.dp,
     knobSize: Dp = 14.dp,
+    // v1.0.119：拖动中把拖到的位置报给同行时间标签（null=没在拖）。
+    onDragPos: ((Long?) -> Unit)? = null,
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragPos by remember { mutableLongStateOf(0L) }
@@ -6142,13 +6257,14 @@ fun SeekBar(
             }
             .pointerInput(durMs) {
                 detectHorizontalDragGestures(
-                    onDragStart = { dragging = true; dragPos = posMs },
-                    onDragEnd = { dragging = false; onSeek(dragPos) },
-                    onDragCancel = { dragging = false },
+                    onDragStart = { dragging = true; dragPos = posMs; onDragPos?.invoke(dragPos) },
+                    onDragEnd = { dragging = false; onDragPos?.invoke(null); onSeek(dragPos) },
+                    onDragCancel = { dragging = false; onDragPos?.invoke(null) },
                     onHorizontalDrag = { _, dragAmount ->
                         val f = (dragPos.toFloat() / durMs.coerceAtLeast(1).toFloat()
                             + dragAmount / size.width).coerceIn(0f, 1f)
                         dragPos = (f * durMs).toLong()
+                        onDragPos?.invoke(dragPos)
                     },
                 )
             },
@@ -6200,19 +6316,36 @@ private fun PlayerSeekBarSection(
     bufferedPctState: State<Int>,
     onSeek: (Long) -> Unit,
     thin: Boolean = false,
+    isLive: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth(),
 ) {
     val pos by posState
     val dur by durState
     val bufferedPct by bufferedPctState
-    SeekBar(
-        posMs = pos, durMs = dur, bufferedPct = bufferedPct,
-        onSeek = onSeek,
-        modifier = modifier,
-        trackHeight = if (thin) 3.dp else 4.dp,
-        touchHeight = if (thin) 28.dp else 40.dp,
-        knobSize = if (thin) 10.dp else 14.dp,
-    )
+    // v1.0.119 B 同行时间：当前时间 + 进度条 + 总时长一行（竖屏内嵌与
+    // 横屏全屏共用本节，两处都加）；拖动时左时间跟拖到的位置走。
+    // 直播左为已播时长、右标“直播”（seekTimeLabels）。
+    var dragPos by remember { mutableStateOf<Long?>(null) }
+    val (curLabel, totalLabel) = seekTimeLabels(dragPos ?: pos, dur, isLive)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            curLabel, color = Color.White, fontSize = 12.sp, maxLines = 1,
+            fontFamily = FontFamily.Monospace,
+        )
+        SeekBar(
+            posMs = pos, durMs = dur, bufferedPct = bufferedPct,
+            onSeek = onSeek,
+            modifier = Modifier.weight(1f),
+            trackHeight = if (thin) 3.dp else 4.dp,
+            touchHeight = if (thin) 28.dp else 40.dp,
+            knobSize = if (thin) 10.dp else 14.dp,
+            onDragPos = { dragPos = it },
+        )
+        Text(
+            totalLabel, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 1,
+            fontFamily = FontFamily.Monospace,
+        )
+    }
 }
 
 

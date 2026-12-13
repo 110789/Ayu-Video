@@ -256,8 +256,11 @@ internal class PosterCacheKeyInterceptor : coil.intercept.Interceptor {
 
 /**
  * v1052 part7 P2-11：Coil 磁盘缓存记账大小——DiskCache.size 是缓存自身维护的
- * 已用字节数，不走目录 walk；ImageLoader 未建/缓存未建时 0。磁盘限额本身不动（128MB）。
+ * 已用字节数，不走目录 walk；ImageLoader 未建/缓存未建时 0。
  */
+
+/** v1.0.119：海报缓存上限 100MB，超限 Coil DiskCache 按 LRU 自动删旧。 */
+internal const val POSTER_CACHE_MAX_BYTES = 100L * 1024 * 1024
 internal fun coilDiskCacheSizeBytes(ctx: android.content.Context): Long =
     try { coil.Coil.imageLoader(ctx).diskCache?.size ?: 0L } catch (_: Exception) { 0L }
 
@@ -306,7 +309,7 @@ class MainActivity : ComponentActivity() {
             enableEdgeToEdge()
         } catch (_: Exception) {
         }
-        // v1.0.4：Coil 全局缓存限额——内存 25%、磁盘 128MB；快滑时不重复解码、
+        // v1.0.4：Coil 全局缓存限额——内存 25%、磁盘 100MB（v1.0.119）；快滑时不重复解码、
         // 不无限涨内存。crossfade 只在单张请求上开 120ms，不在全局开。
         // v1.0.11：豆瓣已移除，doubanio Referer 拦截器随之删除——不再按域名改请求头。
         // v1.0.29 海报回归：图片请求与点播 API 用同一个 Chrome UA
@@ -369,7 +372,7 @@ class MainActivity : ComponentActivity() {
                     .diskCache {
                         coil.disk.DiskCache.Builder()
                             .directory(cacheDir.resolve("coil"))
-                            .maxSizeBytes(128L * 1024 * 1024).build()
+                            .maxSizeBytes(POSTER_CACHE_MAX_BYTES).build()
                     }
                     .crossfade(false)
                     .build(),
@@ -844,10 +847,13 @@ fun App() {
                         // 内嵌点全屏前已把当前位置写进 history，这里读到的
                         // startMs 就是该位置（同一条直链，不重新解析）。
                         val h = Repo.history[id]
-                        val startMs = if (AppSettings.playRememberProgress.value &&
-                            h != null && h.ep == ep && h.posMs > 0 && h.durMs > 0 &&
-                            h.posMs < h.durMs - 10_000
-                        ) h.posMs else 0L
+                        // v1.0.118：只认已核验断点；旧未核验断点等播放器
+                        // 拿到真实时长核对后再 seek（legacyResumeSeekMs）。
+                        val startMs = resumeStartMs(
+                            h?.posMs ?: 0L, h?.durMs ?: 0L, h?.ep ?: -1, ep,
+                            AppSettings.playRememberProgress.value,
+                            h?.identityVerified == true,
+                        )
                         navigateTo(Screen.Player(id, ep, startMs, url, lineIdx, referer, headers, startPanel = if (openCast) "cast" else "", startLandscape = startLandscape))
                     })
                 is Screen.Player -> {
@@ -907,6 +913,10 @@ fun App() {
                     // 到的用解析结果；都没的才走加载/失效态。
                     val entryVideo = if (playerVideoId == s.id) playerVideo else cachedPlayerVideo
                     if (entryVideo != null) {
+                    // v1.0.118：点播按影片 id 做组合 key——直接换片时
+                    // PlayerScreen 全部 remember 状态重建，上一部的进度/
+                    // 拖动/lastLoad 身份不复用。直播换台保持复用（恒 0 起）。
+                    key(if (s.id.startsWith("live:")) "live" else s.id) {
                     PlayerScreen(
                     // v1.0.7：播放页不吃 Scaffold padding，视频画面铺满可用区域
                     Modifier.fillMaxSize(), entryVideo, s.ep, s.startMs, s.directUrl,
@@ -1000,6 +1010,7 @@ fun App() {
                     // 这一种形态，所有入口都带 startLandscape=true。
                     initialFullscreen = s.startLandscape,
                     )
+                    }
                     } else {
                         // v1.0.43 P0-1：解析中 / 仍查不到——加载态或失效空态，
                         // 拒绝进播放页，给返回按钮。

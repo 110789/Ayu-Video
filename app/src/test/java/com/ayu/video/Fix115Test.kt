@@ -10,15 +10,15 @@ class Fix115Test {
     @Test
     fun parseRelease_picksApkAsset() {
         val json = """
-        {"tag_name":"v1.0.117","name":"Ayu-Video v1.0.117","body":"notes",
+        {"tag_name":"v9.9.9","name":"Ayu-Video v9.9.9","body":"notes",
          "assets":[
            {"name":"source.zip","browser_download_url":"https://example.com/s.zip","size":10},
-           {"name":"Ayu-Video-v1.0.117.apk","browser_download_url":"https://github.com/110789/Ayu-Video/releases/download/v1.0.117/Ayu-Video-v1.0.117.apk","size":43287736,"digest":"sha256:ABCDEF"}
+           {"name":"Ayu-Video-v9.9.9.apk","browser_download_url":"https://github.com/110789/Ayu-Video/releases/download/v9.9.9/Ayu-Video-v9.9.9.apk","size":43287736,"digest":"sha256:ABCDEF"}
          ]}
         """.trimIndent()
         val rel = AppUpdate.parseRelease(json)
-        assertEquals("1.0.117", rel.version)
-        assertEquals("Ayu-Video-v1.0.117.apk", rel.apkName)
+        assertEquals("9.9.9", rel.version)
+        assertEquals("Ayu-Video-v9.9.9.apk", rel.apkName)
         assertEquals(43287736L, rel.apkSize)
         assertEquals("abcdef", rel.apkSha256)
         assertTrue(rel.hasUpdate)
