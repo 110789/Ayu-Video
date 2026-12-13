@@ -76,24 +76,7 @@ class Audit43PlayerTest {
         assertTrue(failures.isEmpty())
     }
 
-    // ---- P1-26：seekBy 连续两次累加 ----
-
-    @Test
-    fun accumulateSeekTarget_twoPresses_accumulate() {
-        // 第一次 +10 秒：10000 → 20000。
-        val first = accumulateSeekTarget(-1L, 10_000L, 10_000L, 60_000L)
-        assertEquals(20_000L, first)
-        // 第二次 +10 秒：引擎位置还没跟上（仍报 10000），以上次目标为基数。
-        val second = accumulateSeekTarget(first, 10_000L, 10_000L, 60_000L)
-        assertEquals("连续点按第二次应到 30000，不是原地 20000", 30_000L, second)
-    }
-
-    @Test
-    fun accumulateSeekTarget_clampsAtBounds() {
-        assertEquals(60_000L, accumulateSeekTarget(-1L, 55_000L, 10_000L, 60_000L))
-        assertEquals(0L, accumulateSeekTarget(-1L, 5_000L, -10_000L, 60_000L))
-        assertEquals(0L, accumulateSeekTarget(3_000L, 50_000L, -10_000L, 60_000L))
-    }
+    // v1.0.116：seekBy/accumulateSeekTarget 死代码已删，旧测试同步删除。
 
     // ---- P1-23：StallDetector 不被缓冲翻转清零 ----
 

@@ -19,35 +19,29 @@ object LiveStreamDetect {
             path.contains("live_") || u.contains("is_live=1") ||
             u.contains("islive=1")
         ) return true
+        // v1.0.116 误判收窄：英文 live/flv 只认独立词元
+        // （Alive/Oliver 不算），中文“直播”仍认。
         return labels.any {
             val l = it.lowercase()
-            l.contains("直播") || l.contains("flv") || l.contains("live")
+            l.contains("直播") ||
+                Regex("(?<![a-z])(live|flv)(?![a-z])").containsMatchIn(l)
         }
     }
 
     /**
      * 时长异常判定（已起播、位置在前进时调用）：
-     * - 无时长（dur<=0）且已播过 10 秒；
+     * - 无时长（dur<=0）且已播过 30 秒（v1.0.116 收窄：未知时长
+     *   点播续播到 10 秒后不再误判）；
      * - 位置已超过总时长 5 秒还在播（假时长）；
-     * - 总时长短得不像点播（<30 秒）且位置逼近/超过时长。
-     * 正常点播（含短视频有真时长且位置未超时长）不误判：
-     * 短视频 dur=20s、pos=10s 不触发第三条（pos<dur-2s）。
+     * - 总时长短得不像点播（<30 秒）且位置已超过时长 2 秒还在播
+     *   （v1.0.116 收窄：短视频播到尾声不再误判）。
      */
     fun durationLooksLive(posMs: Long, durMs: Long, playing: Boolean): Boolean {
         if (!playing || posMs <= 0L) return false
-        if (durMs <= 0L) return posMs > 10_000L
+        if (durMs <= 0L) return posMs > 30_000L
         if (posMs > durMs + 5_000L) return true
-        if (durMs < 30_000L && posMs >= durMs - 2_000L) return true
+        if (durMs < 30_000L && posMs >= durMs + 2_000L) return true
         return false
     }
-
-    fun isLiveLike(
-        isLiveFlag: Boolean,
-        url: String,
-        labels: List<String>,
-        posMs: Long,
-        durMs: Long,
-        playing: Boolean,
-    ): Boolean = isLiveFlag || hasLiveHint(url, *labels.toTypedArray()) ||
-        durationLooksLive(posMs, durMs, playing)
+    // v1.0.116：isLiveLike 死代码已删（生产零调用）。
 }

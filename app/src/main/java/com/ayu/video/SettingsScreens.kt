@@ -500,6 +500,9 @@ fun FongMiSettingsContent(mod: Modifier, navigateTo: (Screen) -> Unit) {
         }
         if (showCacheDetail) {
             var breakdown by remember { mutableStateOf<List<Repo.CacheCategory>>(emptyList()) }
+            // v1.0.116：模块缓存（必要）清理先确认——删了 jar/Node
+            // 源包要重新下载，不能一键误清。
+            var confirmModuleClear by remember { mutableStateOf(false) }
             LaunchedEffect(showCacheDetail) {
                 breakdown = withContext(Dispatchers.IO) { Repo.cacheBreakdown() }
             }
@@ -519,8 +522,12 @@ fun FongMiSettingsContent(mod: Modifier, navigateTo: (Screen) -> Unit) {
                                     modifier = Modifier.weight(1f))
                                 Text(Repo.formatBytes(c.bytes), fontSize = 13.sp, color = LocalGlass.current.sub)
                                 TextButton(onClick = {
-                                    Repo.clearCacheCategory(c.id)
-                                    breakdown = breakdown.map { if (it.id == c.id) it.copy(bytes = 0) else it }
+                                    if (c.essential) {
+                                        confirmModuleClear = true
+                                    } else {
+                                        Repo.clearCacheCategory(c.id)
+                                        breakdown = breakdown.map { if (it.id == c.id) it.copy(bytes = 0) else it }
+                                    }
                                 }) { Text("清理", fontSize = 13.sp) }
                             }
                         }
@@ -533,6 +540,23 @@ fun FongMiSettingsContent(mod: Modifier, navigateTo: (Screen) -> Unit) {
                     TextButton(onClick = { showCacheDetail = false }) { Text("关闭") }
                 },
             )
+            if (confirmModuleClear) {
+                GlassAlertDialog(
+                    onDismissRequest = { confirmModuleClear = false },
+                    title = { Text("清理模块缓存？") },
+                    text = { Text("蜘蛛 jar、Node 源包和脚本会被删除，下次用时重新下载。") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            Repo.clearCacheCategory("module")
+                            breakdown = breakdown.map { if (it.id == "module") it.copy(bytes = 0) else it }
+                            confirmModuleClear = false
+                        }) { Text("清理") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmModuleClear = false }) { Text("取消") }
+                    },
+                )
+            }
         }
         if (showBackupRestore) {
             GlassAlertDialog(
@@ -1438,6 +1462,8 @@ fun AboutSettings() {
     var checking by remember { mutableStateOf(false) }
     var pendingUpdate by remember { mutableStateOf<AppUpdate.Release?>(null) }
     var downloading by remember { mutableStateOf(false) }
+    // v1.0.116：签名不一致不立即交安装器，先确认（需备份卸载）。
+    var signerMismatchApk by remember { mutableStateOf<java.io.File?>(null) }
     MenuRow(
         "软件版本", null,
         trail = if (checking) "检查中…" else "v${BuildConfig.VERSION_NAME}",
@@ -1480,9 +1506,13 @@ fun AboutSettings() {
                     }
                     withContext(Dispatchers.Main) {
                         downloading = false
-                        updateNote = if (sameSigner) "下载完成，打开安装器…"
-                            else "下载完成。注意：此包签名与当前不同，覆盖安装会被拒，需先备份源与收藏、卸载旧版再装。"
-                        AppUpdate.install(ctx, apk)
+                        if (sameSigner) {
+                            updateNote = "下载完成，打开安装器…"
+                            AppUpdate.install(ctx, apk)
+                        } else {
+                            updateNote = "下载完成。注意：此包签名与当前不同，覆盖安装会被拒，需先备份源与收藏、卸载旧版再装。"
+                            signerMismatchApk = apk
+                        }
                     }
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
@@ -1492,6 +1522,19 @@ fun AboutSettings() {
                 }
             }
         }
+    }
+    signerMismatchApk?.let { apk ->
+        GlassAlertDialog(
+            onDismissRequest = { signerMismatchApk = null },
+            title = { Text("签名不一致") },
+            text = { Text("此包签名与当前不同，覆盖安装会被系统拒绝。建议先备份源与收藏、卸载旧版后再装。仍要打开安装器吗？") },
+            confirmButton = {
+                TextButton(onClick = { signerMismatchApk = null; AppUpdate.install(ctx, apk) }) { Text("仍要安装") }
+            },
+            dismissButton = {
+                TextButton(onClick = { signerMismatchApk = null }) { Text("取消") }
+            },
+        )
     }
     // v1.0.37：玻璃效果演示入口已删（用户 2026-12-08 17:48 纠正：
     // 玻璃按 v1.0.34 静态磨砂，演示页与 Haze 一并去掉）。

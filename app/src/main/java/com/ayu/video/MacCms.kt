@@ -1633,7 +1633,17 @@ object MacCms {
         code == 404 || code == 410 ->
             VerifyResult(VerifyVerdict.DEAD, "直链 HTTP $code")
         code in 200..299 || code == 206 -> {
-            if (isHls && !(contentType ?: "").lowercase().contains("mpegurl") &&
+            // v1.0.116：非 HLS 地址返回 HTML 正文（登录/报错/落地页）
+            // 不是媒体，不判已验活胜者；只判不确定交播放器/竞速，
+            // 不判死（防盗链站也可能回 HTML 挑战页）。
+            val ct = (contentType ?: "").lowercase()
+            val headTrim = head.trimStart()
+            val looksHtml = ct.contains("text/html") ||
+                headTrim.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                headTrim.startsWith("<html", ignoreCase = true)
+            if (!isHls && looksHtml) {
+                VerifyResult(VerifyVerdict.UNCERTAIN, "直链返回的是网页正文（未证实已死）")
+            } else if (isHls && !ct.contains("mpegurl") &&
                 !head.contains("#EXTM3U")
             ) {
                 VerifyResult(VerifyVerdict.UNCERTAIN, "直链返回的不是 m3u8 正文（未证实已死）")
@@ -2773,7 +2783,7 @@ object MacCms {
             // v1.0.101 P1-1：请求本身预留验活预算——接口响应回来
             // 还要验活（首试 1.5 秒+重试 1 秒），请求吃满 timeoutMs
             // 时验活被外层截断、已验活胜者变不确定。
-            val httpTimeoutMs = if (timeoutMs > 3_500L) timeoutMs - 2_500L else timeoutMs
+            val httpTimeoutMs = jsonParseHttpTimeoutMs(timeoutMs)
             val r = try {
                 AppHttp.get(
                     reqUrl, reqHeaders,
@@ -3123,6 +3133,15 @@ object MacCms {
      * 外层 withTimeout 一到第二级被截断。分配：第一级 40%，第二级
      * 拿剩余全部；实际用时短时第二级自动多拿（调用方按已用时算）。
      */
+    /**
+     * v1.0.116：JSON 接口请求超时下限（纯函数）——预留验活预算
+     * 不能把请求本身压到 1–1.5 秒（第一级 4 秒预算旧式减 2.5 秒
+     * 只剩 1.5 秒，慢接口必超时）。请求至少拿 3 秒（总预算不足
+     * 3 秒时拿满），验活靠外层总超时/不确定宽限兜底。
+     */
+    internal fun jsonParseHttpTimeoutMs(timeoutMs: Long): Long =
+        minOf(timeoutMs.coerceAtLeast(1L), maxOf(3_000L, timeoutMs - 2_500L))
+
     internal fun firstStageBudgetMs(totalMs: Long): Long =
         (totalMs * 2 / 5).coerceAtLeast(1_000L).coerceAtMost(totalMs.coerceAtLeast(1L))
 
@@ -3265,11 +3284,16 @@ object MacCms {
         orderRaceEndpoints(endpoints, flag).forEach { ep ->
             tasks.add(
                 scope.async {
-                    gate.acquire()
+                    // v1.0.116：release 守卫——acquire 被取消/抛错时不
+                    // release（超额 release 会抛 IllegalState 并把信号量
+                    // 撑大、限并发失效）；只有真拿到许可才在 finally 还。
+                    var acquired = false
                     try {
+                        gate.acquire()
+                        acquired = true
                         runParseEndpoint(ep, rawUrl, headers, perEndpointTimeoutMs, click)
                     } finally {
-                        gate.release()
+                        if (acquired) gate.release()
                     }
                 },
             )

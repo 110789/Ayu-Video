@@ -87,10 +87,36 @@ object AppUpdate {
      * 验大小与 SHA-256（Release digest 有才验），验包名与版本不低于当前，
      * 返回文件与签名是否与当前 App 一致（不一致覆盖装会被系统拒，如实告知）。
      */
+    /** v1.0.116：APK 文件名只取 basename（纯函数）——Release 资产名
+     * 带 ../ 不许写出 update 目录。 */
+    internal fun safeApkFileName(name: String, version: String): String {
+        val base = name.substringAfterLast('/').substringAfterLast('\\').trim()
+        return if (base.endsWith(".apk", ignoreCase = true) && base.length > 4) base
+        else "Ayu-Video-$version.apk"
+    }
+
+    /** v1.0.116：下载流式上限（纯函数）——有声明大小按大小+余量，
+     * 无声明封顶 256MB，超了立即停不写满磁盘。 */
+    internal fun downloadCapBytes(declaredSize: Long): Long =
+        if (declaredSize > 0) declaredSize + 1024 * 1024 else 256L * 1024 * 1024
+
     fun download(ctx: Context, rel: Release, progress: (Int) -> Unit): Pair<File, Boolean> {
         val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
-        val out = File(dir, rel.apkName.ifBlank { "Ayu-Video-${rel.version}.apk" })
+        val out = File(dir, safeApkFileName(rel.apkName, rel.version))
         val tmp = File(dir, out.name + ".part")
+        try {
+            return downloadInner(ctx, rel, dir, out, tmp, progress)
+        } catch (e: Exception) {
+            // v1.0.116：失败清临时文件，不留 .part 占空间/被误装。
+            try { tmp.delete() } catch (_: Exception) {}
+            throw e
+        }
+    }
+
+    private fun downloadInner(
+        ctx: Context, rel: Release, dir: File, out: File, tmp: File,
+        progress: (Int) -> Unit,
+    ): Pair<File, Boolean> {
         val req = Request.Builder().url(rel.apkUrl)
             .header("User-Agent", "Ayu-Video/${BuildConfig.VERSION_NAME}")
             .build()
@@ -106,9 +132,12 @@ object AppUpdate {
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
+                        done += n
+                        if (done > downloadCapBytes(rel.apkSize)) {
+                            throw RuntimeException("下载超过大小上限，已丢弃")
+                        }
                         output.write(buf, 0, n)
                         digest.update(buf, 0, n)
-                        done += n
                         if (total > 0) progress((done * 100 / total).toInt().coerceIn(0, 100))
                     }
                 }

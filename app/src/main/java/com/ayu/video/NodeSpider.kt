@@ -181,8 +181,11 @@ class NodeSpider(
                 }
             }
             fun rewrite(u: String): String =
-                if (u.startsWith(base) || Regex("^http://127\\.0\\.0\\.1:\\d+/").containsMatchIn(u)) {
-                    LocalProxy.urlFor(u, headers)
+                // v1.0.116：只改写 Node 本机 origin（scheme+host+port
+                // 与运行时 base 完全一致）的地址；任意 127.0.0.1 端口
+                // 不再借代理放行（本机其他服务不暴露给播放链路）。
+                if (isNodeOriginUrl(u, base)) {
+                    LocalProxy.urlFor(u, headers, allowLocalTarget = true)
                 } else {
                     u
                 }
@@ -223,4 +226,16 @@ object NodeSpiderCache {
     fun release(siteKey: String) {
         cache.remove(siteKey)?.runCatching { close() }
     }
+}
+
+/** v1.0.116：地址是否与 Node 运行时 base 同 origin（纯函数）。 */
+internal fun isNodeOriginUrl(url: String, baseUrl: String): Boolean {
+    fun origin(s: String): String? = try {
+        val u = java.net.URL(s.trim())
+        val port = if (u.port >= 0) u.port else u.defaultPort
+        "${u.protocol.lowercase()}://${u.host.lowercase()}:$port"
+    } catch (_: Exception) { null }
+    val a = origin(url) ?: return false
+    val b = origin(baseUrl) ?: return false
+    return a == b && url.trim().startsWith("http", ignoreCase = true)
 }

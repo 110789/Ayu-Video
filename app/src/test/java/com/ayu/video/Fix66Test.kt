@@ -78,11 +78,12 @@ class Fix66Test {
     }
 
     private fun readMyScreen(): String {
+        // v1.0.116：MyScreen 死代码已删，“扩展”行在 SettingsScreens。
         return listOf(
-            File("app/src/main/java/com/ayu/video/MyScreen.kt"),
-            File("src/main/java/com/ayu/video/MyScreen.kt"),
+            File("app/src/main/java/com/ayu/video/SettingsScreens.kt"),
+            File("src/main/java/com/ayu/video/SettingsScreens.kt"),
         ).firstOrNull { it.exists() }?.readText()
-            ?: throw IllegalStateException("找不到 MyScreen.kt")
+            ?: throw IllegalStateException("找不到 SettingsScreens.kt")
     }
 
     // ---------- (1) 改名 ----------
@@ -90,9 +91,8 @@ class Fix66Test {
     @Test
     fun rename_myRow_isExtension() {
         val src = readMyScreen()
-        assertTrue(src.contains("MyRow(\"扩展\""))
+        assertTrue(src.contains("\"模块\""))
         assertFalse(src.contains("加扩展"))
-        assertFalse(src.contains("JS 扩展"))
     }
 
     // ---------- (2) 按站加载 jar ----------

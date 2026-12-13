@@ -139,9 +139,21 @@ object Backup {
         }
     }
 
+    /** v1.0.116：任意层级出现 NaN/Infinity 数值即拒绝（纯函数）——
+     * org.json 能解析 NaN 字面量，Number 检查会放行，落库后
+     * history pos 等变成垃圾值。 */
+    internal fun hasNonFiniteNumber(v: Any?): Boolean = when (v) {
+        is Double -> !v.isFinite()
+        is Float -> !v.isFinite()
+        is JSONObject -> v.keys().asSequence().any { hasNonFiniteNumber(v.opt(it)) }
+        is JSONArray -> (0 until v.length()).any { hasNonFiniteNumber(v.opt(it)) }
+        else -> false
+    }
+
     fun parse(text: String): BackupData? {
         return try {
             val root = JSONObject(text)
+            if (hasNonFiniteNumber(root)) return null
             if (root.optString("app").isNotEmpty() && root.optString("app") != "com.ayu.video") {
                 return null
             }

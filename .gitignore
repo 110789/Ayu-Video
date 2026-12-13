@@ -1,12 +1,22 @@
 *.apk
+debug.keystore
 *.keystore
+
+# v1.0.15 阶段 6：构建产物与本地 Gradle 缓存不进 git
+# （之前误跟踪，git status 里全是 build/ 的修改；已用 git rm --cached 摘掉跟踪，文件仍在磁盘上）
 .gradle/
 app/build/
 build/
 local.properties
 *.iml
 .DS_Store
+
+# v1.0.61：系统 Python 冒烟测试写出的 .pyc 不进 git（Chaquopy 构建时自己编）
 __pycache__/
 *.pyc
+
+# v1.0.103 Node 运行时缓存（构建时下载，不进 git/源码包）
 .node-runtime/
+
+# CMake 构建中间产物
 app/.cxx/

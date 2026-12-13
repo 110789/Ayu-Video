@@ -442,8 +442,17 @@ object AppSettings {
         persistEdit { it[KEY_MODULE_AUTO_CHECK] = enabled }
     }
 
+    /** v1.0.116：上游地址校验（纯函数）——只认 http(s) 公网地址，
+     * id 只认字母数字下划线连字符；备份还原的脏 upstream 不落库。 */
+    internal fun validUpstream(id: String, url: String): Boolean {
+        if (!id.matches(Regex("[A-Za-z0-9_-]{1,64}"))) return false
+        val u = url.trim()
+        return u.isEmpty() || PageParser.validRemoteUrl(u)
+    }
+
     /** 每插件自定义上游地址；空串恢复内置默认。 */
     fun setUpstreamUrl(id: String, url: String) {
+        if (!validUpstream(id, url)) return
         val next = _upstreamUrls.value.toMutableMap()
         if (url.isBlank()) next.remove(id) else next[id] = url.trim()
         _upstreamUrls.value = next
@@ -537,8 +546,14 @@ object AppSettings {
             runCatching { ThemeMode.valueOf(o.optString("theme_mode")) }
                 .getOrNull()?.let { setThemeMode(it); applied++ }
         }
-        if (has("ui_scale")) { setUiScale(o.optDouble("ui_scale", 1.0).toFloat()); applied++ }
-        if (has("play_speed")) { setPlaySpeed(o.optDouble("play_speed", 1.0).toFloat()); applied++ }
+        if (has("ui_scale")) {
+            val v = o.optDouble("ui_scale", 1.0)
+            if (v.isFinite()) { setUiScale(v.toFloat()); applied++ }
+        }
+        if (has("play_speed")) {
+            val v = o.optDouble("play_speed", 1.0)
+            if (v.isFinite()) { setPlaySpeed(v.toFloat()); applied++ }
+        }
         if (has("play_aspect")) { setPlayAspect(o.optString("play_aspect")); applied++ }
         if (has("play_auto_next")) { setPlayAutoNext(o.optBoolean("play_auto_next", true)); applied++ }
         if (has("play_auto_switch_line")) {
@@ -565,7 +580,9 @@ object AppSettings {
         if (has("upstream_urls")) {
             o.optString("upstream_urls").lines().forEach { l ->
                 val kv = l.split("=", limit = 2)
-                if (kv.size == 2) setUpstreamUrl(kv[0], kv[1])
+                if (kv.size == 2 && validUpstream(kv[0].trim(), kv[1].trim())) {
+                    setUpstreamUrl(kv[0].trim(), kv[1].trim())
+                }
             }
             applied++
         }

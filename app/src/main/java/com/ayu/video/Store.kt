@@ -1332,6 +1332,9 @@ object Repo {
      * cacheDir/coil 在内）的实际占用，不再写死 186.4 MB 这种假数字。
      * 显示文案如“缓存大小：12.4 MB”。
      */
+    /** v1.0.116：findSameTitle 并发上限。 */
+    internal const val FIND_SAME_TITLE_CONCURRENCY = 6
+
     val cacheSizeText = mutableStateOf("计算中…")
     val importedInfo = mutableStateOf("")
 
@@ -1821,8 +1824,9 @@ object Repo {
      *（Coil DiskCache.size + Exo SimpleCache.cacheSpace）。 */
     fun refreshCacheSize() {
         scope.launch(Dispatchers.IO) {
-            val ctx = appCtx
-            val bytes = if (ctx == null) 0L else diskCachesSizeBytes(ctx)
+            // v1.0.116 统计口径统一：总大小=分类明细之和（模块+
+            // 海报+解析+磁力），不再只算 Coil+Exo 与明细对不上。
+            val bytes = cacheBreakdown().sumOf { it.bytes }
             withContext(Dispatchers.Main) {
                 cacheSizeText.value = "缓存大小：${formatBytes(bytes)}"
             }
@@ -1893,25 +1897,29 @@ object Repo {
 
     /** 清缓存：先清 Coil 磁盘缓存，再删缓存目录下其余文件，清完重新现算并刷新显示
      * v1052 part7 P2-11：清前/清后大小改调 diskCachesSizeBytes 记账（Coil + Exo）。 */
+    /** v1.0.116：一键清理白名单（纯函数）——只清非必要分类目录，
+     * cacheDir 里其他内容（更新包/Guard 临时/WebView 等）不整删。 */
+    internal fun clearableCacheDirNames(): List<String> =
+        listOf("coil", "http_cache", "exo_cache", "bt")
+
     fun clearCache() {
         scope.launch(Dispatchers.IO) {
             val ctx = appCtx
-            val before = if (ctx == null) 0L else diskCachesSizeBytes(ctx)
+            val before = cacheBreakdown().filter { !it.essential }.sumOf { it.bytes }
             try {
                 if (ctx != null) coil.Coil.imageLoader(ctx).diskCache?.clear()
             } catch (_: Exception) {
             }
             try {
-                ctx?.cacheDir?.listFiles()?.forEach { f ->
-                    try {
-                        if (f.isDirectory) f.deleteRecursively() else f.delete()
-                    } catch (_: Exception) {
-                    }
+                if (ctx != null) clearableCacheDirNames().forEach { name ->
+                    try { File(ctx.cacheDir, name).deleteRecursively() } catch (_: Exception) {}
                 }
             } catch (_: Exception) {
             }
-            val after = if (ctx == null) 0L else diskCachesSizeBytes(ctx)
-            val freed = (before - after).coerceAtLeast(0L)
+            val afterBreakdown = cacheBreakdown()
+            val after = afterBreakdown.sumOf { it.bytes }
+            val afterNonEssential = afterBreakdown.filter { !it.essential }.sumOf { it.bytes }
+            val freed = (before - afterNonEssential).coerceAtLeast(0L)
             withContext(Dispatchers.Main) {
                 cacheSizeText.value = "缓存大小：${formatBytes(after)}"
                 importedInfo.value = "已清理 ${formatBytes(freed)} 缓存"
@@ -2274,6 +2282,8 @@ object Repo {
                 // v1.0.47 P0-3：JS 蜘蛛实例缓存同款释放（JsSpiderCache 由
                 // H2 在 JsSpider.kt 提供；jar 源调它也是 no-op）。
                 JsSpiderCache.release(s.key)
+                // v1.0.116：删源补 Py 释放（此前漏，解释器实例残留）。
+                PySpiderCache.release(s.key)
                 NodeSpiderCache.release(s.key)
                 spiderStatus.remove(s.key)
                 clearSpiderCachesFor(s.key)
@@ -2319,8 +2329,8 @@ object Repo {
                 if (s.type == "爬虫" && s.key !in keptKeys) {
                     SpiderJarLoader.release(s.key)
                     JsSpiderCache.release(s.key)
+                    PySpiderCache.release(s.key)
                     NodeSpiderCache.release(s.key)
-                NodeSpiderCache.release(s.key)
                     spiderStatus.remove(s.key)
                     clearSpiderCachesFor(s.key)
                 }
@@ -2914,9 +2924,13 @@ object Repo {
                     (it.type == "maccms" || it.type == "json" || it.type == "xml") &&
                     it.api != excludeApi && it.searchable != 0
             }
+            // v1.0.116：同名搜索限并发 6——源多时全量并发打爆连接/
+            // 触发各站限流，排队等槽位（取消时排队任务一并取消）。
+            val gate = kotlinx.coroutines.sync.Semaphore(FIND_SAME_TITLE_CONCURRENCY)
             kotlinx.coroutines.coroutineScope {
                 macSources.map { src ->
                     async {
+                        gate.acquire()
                         try {
                             val resp = withTimeoutOrNull(9000L) {
                                 MacCms.search(src.api, title, siteHeaders = macSiteHeaders(src))
@@ -2931,8 +2945,12 @@ object Repo {
                                 sameTitleMatch(title, it.name)
                             } ?: return@async null
                             src to hit
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (_: Exception) {
                             null
+                        } finally {
+                            gate.release()
                         }
                     }
                 }.mapNotNull { it.await() }
@@ -4279,6 +4297,9 @@ object Repo {
                 throw SpiderLoadException(st)
             }
             spiderStatus[source.key] = SpiderJarLoader.JarStatus.Loaded
+            // v1.0.116：JS 分支补接组合解析器（此前只有 Node/Py/jar
+            // 分支接，先加载 JS 站时 /proxy?do=js 无解析器恒 404）。
+            ensureSpiderResolver()
             return@withContext jsSpider
         }
         val ctx = appCtx ?: throw SpiderLoadException(SpiderJarLoader.JarStatus.NotConfigured)
@@ -4642,7 +4663,7 @@ object Repo {
             withContext(Dispatchers.IO) {
                 val json = try {
                     SpiderJarLoader.callWithHardTimeout(timeoutSec * 1000L) {
-                        SpiderJarLoader.guardSpiderCall("playerContent") { spider.playerContent(flag, epUrl, emptyList()) }
+                        SpiderJarLoader.guardSpiderCall("playerContent") { spider.playerContent(flag, epUrl, vipFlags) }
                     }
                 } catch (e: TimeoutException) {
                     throw IllegalStateException("取播放地址超时（${timeoutSec} 秒）")

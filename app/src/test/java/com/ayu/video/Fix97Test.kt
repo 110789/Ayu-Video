@@ -92,7 +92,7 @@ class Fix97Test {
     fun manualSwitch_wiringHonestFailure() {
         val screens = readFile("Screens.kt")
         // 详情手动选线只试所选线；内嵌手动操作不被 resolving 吞。
-        assertTrue(screens.contains("resolveAndPlay(epSel, manual = true, manualLineOnly = true)"))
+        assertTrue(screens.contains("manualLineOnly = true, restoreLineIdxOnFail = prevLineIdx"))
         assertTrue(screens.contains("resolveAndPlay(n, manual = true)"))
         assertFalse(screens.contains("if (!resolving) resolveAndPlay(n)"))
         val player = readFile("PlayerScreen.kt")

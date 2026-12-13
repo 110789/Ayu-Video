@@ -29,8 +29,8 @@ class Fix70Test {
         val gradle = listOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
             .firstOrNull { it.exists() }?.readText()
             ?: throw IllegalStateException("找不到 build.gradle.kts")
-        assertTrue(gradle.contains("versionCode = 116"))
-        assertTrue(gradle.contains("versionName = \"1.0.115\""))
+        assertTrue(gradle.contains("versionCode = 117"))
+        assertTrue(gradle.contains("versionName = \"1.0.116\""))
     }
 
     // ---------- (1) rankSimilarVideos ----------

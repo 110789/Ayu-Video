@@ -2699,6 +2699,8 @@ fun DetailScreen(mod: Modifier, id: String, autoPlay: Boolean = false, onBack: (
         // v1.0.97：手动选线只试所选线（见 MacCms.manualLineOrder），
         // 失败如实报错，不静默播回其他线假装已换。
         manualLineOnly: Boolean = false,
+        // v1.0.116：手动换线失败恢复原线路下标（chip 不停在失败线）。
+        restoreLineIdxOnFail: Int? = null,
     ) {
         // v1.0.85：自动触发（autoPlay/补播）解析中重复点按直接 return；
         // 手动选线/选集/点播放立即打断在途解析、按新选择重解，旧结果
@@ -2940,9 +2942,11 @@ fun DetailScreen(mod: Modifier, id: String, autoPlay: Boolean = false, onBack: (
                     }
                     // v1.0.97：手动选线失败如实报所选线与原因，旧流
                     // 继续播，不静默换回其他线假装切换成功。
+                    val pickedIdx = lineIdx
+                    if (restoreLineIdxOnFail != null) lineIdx = restoreLineIdxOnFail
                     info = if (manualLineOnly) {
-                        val pickedName = remoteLines.getOrNull(lineIdx)?.from
-                            ?.ifEmpty { "线路${lineIdx + 1}" } ?: "线路${lineIdx + 1}"
+                        val pickedName = remoteLines.getOrNull(pickedIdx)?.from
+                            ?.ifEmpty { "线路${pickedIdx + 1}" } ?: "线路${pickedIdx + 1}"
                         "线路「$pickedName」解析失败：${reasons.firstOrNull()?.substringAfter("：") ?: "未知原因"}，未切换，可换其他线路"
                     } else {
                         DiagLog.summarizeResolveFailure(reasons)
@@ -3297,10 +3301,19 @@ fun DetailScreen(mod: Modifier, id: String, autoPlay: Boolean = false, onBack: (
         // 在途解析按新线重解（manual 代次）。
         if (lineNames.isNotEmpty()) {
             val onPickLine: (Int) -> Unit = { idx ->
+                val prevLineIdx = lineIdx
                 lineIdx = idx
                 // v1.0.97：手动选线真换——只解析所选线，失败如实
                 // 报错保留旧流，不顺试其他线播回去。
-                resolveAndPlay(epSel, manual = true, manualLineOnly = true)
+                // v1.0.116：同集换线保留当前进度（InlineHandover 快照，
+                // 不等 history 落盘），失败恢复原线路下标。
+                val keepPos = if (inlinePlaying && inlineEpPlayed == epSel) {
+                    InlineHandover.positionFor(id, epSel)?.takeIf { it > 0L }
+                } else null
+                resolveAndPlay(
+                    epSel, startMsOverride = keepPos, manual = true,
+                    manualLineOnly = true, restoreLineIdxOnFail = prevLineIdx,
+                )
             }
             Text(
                 "线路", fontSize = FongMiSectionSize, color = pal.text,

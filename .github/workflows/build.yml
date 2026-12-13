@@ -31,6 +31,8 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+      # v1.0.116：发布前先跑全量单测，不过不编包不发 Release
+      - run: gradle :app:testDebugUnitTest --no-daemon
       # 只编 Release（开 R8），失败就失败，不回退 debug 包
       - run: gradle assembleRelease --no-daemon
       - name: Read version
@@ -44,9 +46,23 @@ jobs:
           name: Ayu-Video-release-apk
           path: Ayu-Video-v*.apk
           if-no-files-found: error
-      # 自动发 Release 带 APK，软件内更新查这里；同版本重跑覆盖附件
-      - name: Publish Release
+      # v1.0.116：同版本不可覆盖——Release/tag 已存在则跳过发布
+      # （不覆盖已发 APK，升版本号再发）；先查存在性。
+      - name: Check existing release
+        id: relcheck
         if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.ver.outputs.version }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release v${{ steps.ver.outputs.version }} already exists, skip publish"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      # 自动发 Release 带 APK，软件内更新查这里
+      - name: Publish Release
+        if: github.ref == 'refs/heads/main' && steps.relcheck.outputs.exists != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}

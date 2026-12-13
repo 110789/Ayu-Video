@@ -354,13 +354,18 @@ internal fun resetEpisodeAttempts(
     sniffedFailedUrls.clear()
 }
 
-/** v1.0.43 P1-26：seekBy 的目标累加（纯函数，可单测）——连续点按时以后
- * 一次 seek 的目标为基数，不读 500ms 轮询的旧 pos；lastTarget < 0 表示
- * 本轮没有待跟进的上次目标，用引擎实时位置。 */
-internal fun accumulateSeekTarget(lastTarget: Long, livePosMs: Long, deltaMs: Long, durMs: Long): Long {
-    val base = if (lastTarget >= 0L) lastTarget else livePosMs
-    return (base + deltaMs).coerceIn(0L, durMs.coerceAtLeast(0L))
-}
+
+/** v1.0.116：横竖切换后是否续播（纯函数）——任一暂停/结束/
+ * 报错/加载态都不无条件 play 覆盖。 */
+internal fun shouldResumeAfterOrientation(
+    userPaused: Boolean,
+    backgroundPaused: Boolean,
+    endedNotice: Boolean,
+    playerError: String?,
+    epLoading: Boolean,
+    switching: Boolean,
+): Boolean = !userPaused && !backgroundPaused && !endedNotice &&
+    playerError == null && !epLoading && !switching
 
 /** v1.0.43 P1-20：首帧看门狗触发条件（纯函数，可单测）——只看解析中状态
  *（epLoading/switching），不再依赖 switchNotice：换源成功后 switchNotice
@@ -890,7 +895,6 @@ private fun FongMiRoundBtn(
 /**
  * v1.0.78 C 组：影片信息面板内容（小作用域 composable，只读 posState/
  * durState——500ms 位置刷新只重组这一小块，不触发整页重组；与
- * PlayerSubtitleCue / PlayerTimeLabel 同款下沉做法）。rows 是静态行
  * （片名/集数/来源/线路/播放器核心），进度行由它自己读 pos/dur 拼。
  */
 @Composable
@@ -1324,7 +1328,6 @@ fun PlayerScreen(
     var lockFlashTick by remember { mutableIntStateOf(0) }
     // v1.0.43 P2-17：pos/dur/bufferedPct/subtitles 用显式 State 持有者，
     // 500ms 轮询写它们时只重组读它们的进度条/时间行/字幕小作用域
-    //（PlayerSeekBarSection / PlayerTimeLabel / PlayerSubtitleCue），
     // 不再触发整页重组；本页其他地方读 pos/dur 仍走下面的委托属性。
     val posState = remember { mutableLongStateOf(0L) }
     var pos by posState
@@ -1362,7 +1365,16 @@ fun PlayerScreen(
     var resolvedAtMs by remember { mutableLongStateOf(0L) }
     var firstFrameDone by remember { mutableStateOf(false) }
     // v1.0.101：健康分 +1 等首帧再记（解析拿到死地址不加分）。
+    // v1.0.116：pending 带代次+目标地址，快线路也等首帧——旧写法
+    // 只在 onFirstFrame 消费，复用/轮询先置 firstFrameDone 时
+    // pending 漏到下一集/下一源误记分，快线路解析成功即记。
     var pendingHealthApi by remember { mutableStateOf("") }
+    var pendingHealthGen by remember { mutableIntStateOf(-1) }
+    var pendingHealthUrl by remember { mutableStateOf("") }
+    var pendingFastLine by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // v1.0.116：换集解析失败的目标集（curEp 已恢复旧集，重试须
+    // 重试目标集不是旧集）。
+    var failedTargetEp by remember { mutableIntStateOf(0) }
     var bufferingCount by remember { mutableIntStateOf(0) }
     // v1052 part1 P2-03：音量初始值读系统音量（STREAM_MUSIC 当前值 /
     // 最大值），不再写死 0.5f——否则系统音量 20% 时滑条一碰就跳到一半。
@@ -1383,6 +1395,11 @@ fun PlayerScreen(
     // 进场只读、不写窗口（BrightnessHelper.resolveBaseline 是纯换算）；
     // entryBrightness 是进场前窗口值（-1 = 跟随系统），退出播放器时恢复它
     // （见下面的 DisposableEffect(Unit)）。
+    // v1.0.116：进场方向，退出时恢复它（不再强制锁竖屏带回首页）。
+    val entryOrientation: Int = remember {
+        try { activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        catch (_: Exception) { ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
     val entryBrightness: Float = remember {
         try {
             activity?.window?.attributes?.screenBrightness ?: -1f
@@ -1411,8 +1428,6 @@ fun PlayerScreen(
     var overlayRight by remember { mutableStateOf(false) }
     // v1.0.15 阶段 3：中央闪示（双击暂停/继续、长按 2x、横向滑动目标时间
     // 共用；双击快进/快退的旧 seekFlash 已删，seek 改走横向滑动）。
-    var centerFlash by remember { mutableStateOf<String?>(null) }
-    var centerFlashTick by remember { mutableIntStateOf(0) }
     // 每次交互都 +1，让自动隐藏的 4 秒计时重算
     var controlsTick by remember { mutableIntStateOf(0) }
     // 播放错误（地址无效 / 播流失败）：显示错误而不是闪退
@@ -1434,9 +1449,6 @@ fun PlayerScreen(
     // v1.0.43 P1-21：外层长按任务的句柄（拖动与长按是两个 pointerInput
     // 作用域，靠这个共享引用互斥：拖动方向一确定就取消长按任务）。
     val longPressJobRef = remember { AtomicReference<Job?>(null) }
-    // v1.0.43 P1-26：上一次 seekBy 的目标（连续点按时累加的基数；doSeek
-    // 走绝对位置时会清掉它，见 doSeek）。
-    var lastSeekTarget by remember { mutableLongStateOf(-1L) }
     // v1.0.43 P2-0：wasPlayingBeforeBackground 已删（只写不读，注释自称
     // “只记录、不自动续播”；切后台暂停逻辑不依赖它）。
     // v1.0.27：画中画状态——isInPip 为真时只留画面（全部控件、转圈、
@@ -1646,6 +1658,7 @@ fun PlayerScreen(
             ?: return false
         playerError = null
         buffering = false
+        detectedLive = false
         // v1052 part1 P1-04：同名重试带上该频道的请求头（LiveChannel.headers，
         // 订阅行 #EXTVLCOPT 来的 Cookie/UA 等）——以前这里传 emptyMap()，
         // 换到的同名地址没头就 403。referer 仍为空（与入口一致）。
@@ -1805,6 +1818,7 @@ fun PlayerScreen(
             buffering = false
             playing = false
             firstFrameDone = false
+            detectedLive = false
             // v1052 part1 P1-03：真正换台是新内容，暂停意图清零（新台默认自动播）；
             // 同集换源/重试不走这里，暂停意图保留。
             userPaused = false
@@ -2156,6 +2170,8 @@ fun PlayerScreen(
         // 下集失败页会带上集的原因、triedUrls 会把两集共用的地址当“已试过”跳过。
         resetEpisodeAttempts(triedUrls, triedSourceNames, switchFailures, sniffedFailedUrls)
         curEp = target
+        detectedLive = false
+        failedTargetEp = 0
         endedNotice = false
         bufferedPct = 0
         // v1052 part1 P1-03：真正换集（target != 换集前集号）时暂停意图清零
@@ -2246,7 +2262,10 @@ fun PlayerScreen(
                 } else if (manualFromLineIdx != null) {
                     // v1.0.97：手动换线失败如实闪示、线路下标回原线，
                     // 旧流继续播，不盖错误页、不假装已切换。
-                    switchNotice = null
+                    // v1.0.116：中央闪示已删，失败原因走 switchNotice 如实显示。
+                    val failNotice = "所选线路解析失败，未切换：${ep.reason.ifEmpty { "未知原因" }}"
+                    switchNotice = failNotice
+                    scope.launch { delay(3_000L); if (switchNotice == failNotice) switchNotice = null }
                     curEp = prevEp
                     curLineIdx = manualFromLineIdx
                     // v1.0.101 P0-3：夹集手动换线失败，父级集数也
@@ -2254,14 +2273,13 @@ fun PlayerScreen(
                     // 是原集）；LaunchedEffect(prevEp) 因同集已播
                     // 直接返回，不重解析。
                     if (target != prevEp) onEpChange(prevEp, manualFromLineIdx)
-                    centerFlash = "所选线路解析失败，未切换：${ep.reason.ifEmpty { "未知原因" }}"
-                    centerFlashTick++
                 } else {
                     switchNotice = null
                     // v1.0.47 P1-6：解析失败即把 curEp 恢复成换集前在播的集号
                     //（prevEp，即当前引擎绑定的集号），不让错误页/顶栏标题
                     // 写着新集、耳朵里却是旧集；错误文案保留“第 N 集播不了”。
                     curEp = prevEp
+                    failedTargetEp = target
                     playerError = "第${target}集播不了：${ep.reason.ifEmpty { "未知原因" }}，可点重试或换线路"
                 }
             }
@@ -2861,12 +2879,13 @@ fun PlayerScreen(
                     // v1.0.101：胜出源健康分等首帧渲染再 +1，
                     // 解析拿到地址不算播放成功（死地址不加分）。
                     pendingHealthApi = switchedApi
+                    pendingHealthGen = gen
+                    pendingHealthUrl = switched.first
+                    pendingFastLine = switchedFastLine
                     // v1.0.43 P1-20：换源成功不长期留 switchNotice（它会挡住
                     // 首帧看门狗），改成中央短暂闪示（1 秒自动消失）；load
                     // effect 开始时也会清掉它。
                     switchNotice = null
-                    centerFlash = "已切换到$switchedName"
-                    centerFlashTick++
                     // v1.0.77：胜出那次解析的其它直链，下次失败时阶梯第一步用。
                     sniffedCandidates = switchedCandidates
                     // v1.0.16 P0-1a：新地址重新计卡顿
@@ -2888,10 +2907,11 @@ fun PlayerScreen(
                         curSourceIdentity = identity
                         identity.detail?.let { cachedDetail = it }
                     }
-                    switchedFastLine?.let { (api, from) -> Repo.rememberFastLine(api, from) }
+                    // v1.0.116：快线路等首帧统一消费（见 consumePendingHealth）。
                     // v1.0.5：一次赋值同时换地址和 Referer（见 PlayTarget 注释），
                     // 不要分两步改两个状态，中间重组会释放旧播放器。
                     // v1.0.15 阶段 6：请求头一起换（同上）。
+                    detectedLive = false
                     playTarget = PlayTarget(switched.first, switched.second, switched.third)
                     if (switchedLineIdx >= 0) curLineIdx = switchedLineIdx
                     // v1.0.78 C 组：换源成功也同步 Parse 格显示条件。
@@ -2971,6 +2991,28 @@ fun PlayerScreen(
 
     // v1.0.7：唯一内核是系统播放器（见 Engines.kt），没有切换入口。
     // 注意：attemptSwitch / loadEpisode 定义在上面——Kotlin 本地函数不能先用后定义。
+    // v1.0.116：首帧统一消费 pending 健康分/快线路——代次或目标
+    // 地址对不上（已换集/换线/新一轮梯子）直接丢弃不记分。
+    fun consumePendingHealth() {
+        if (pendingHealthApi.isNotEmpty() &&
+            pendingHealthGen == switchGeneration &&
+            pendingHealthUrl == playTarget.url
+        ) {
+            Repo.rateSource(pendingHealthApi, 1)
+            pendingFastLine?.let { (api, from) -> Repo.rememberFastLine(api, from) }
+        }
+        pendingHealthApi = ""
+        pendingHealthGen = -1
+        pendingHealthUrl = ""
+        pendingFastLine = null
+    }
+    fun markFirstFrame() {
+        if (!firstFrameDone) {
+            firstFrameDone = true
+            consumePendingHealth()
+        }
+    }
+
     val engineCallbacks = remember { EngineCallbacks() }
     engineCallbacks.onPlayingChanged = { isPlaying ->
         playing = isPlaying
@@ -3014,11 +3056,7 @@ fun PlayerScreen(
     // v1.0.24 网速埋点：首帧渲染 = 用户看到画面的时刻，每集只记一次
     engineCallbacks.onFirstFrame = {
         if (!firstFrameDone) {
-            firstFrameDone = true
-            if (pendingHealthApi.isNotEmpty()) {
-                Repo.rateSource(pendingHealthApi, 1)
-                pendingHealthApi = ""
-            }
+            markFirstFrame()
             val now = SystemClock.uptimeMillis()
             Log.d(
                 "PlaySpeed",
@@ -3212,7 +3250,6 @@ fun PlayerScreen(
         // 卡顿检测。
         stallResetGate.onNewLoad()
         // v1.0.43 P1-26：新地址了，上次 seek 的累加基数作废。
-        lastSeekTarget = -1L
         // v1.0.29：换地址/重建引擎，首帧与直播断流计时都重算（P1：换线路后
         // 首帧看门狗不重置的老问题也在这里一起修）。
         // v1.0.48 修 4：firstFrameDone = false 不再无条件先置——只在真正
@@ -3254,7 +3291,7 @@ fun PlayerScreen(
             val reuseDur = try { engine.duration() } catch (_: Exception) { 0L }
             if (reusePos > 0L || reuseDur > 0L) {
                 buffering = false
-                firstFrameDone = true
+                markFirstFrame()
             }
             // v1.0.48 修 2：isLoadedWith 为真即无条件跳过净化 + load——
             // load() 返回 false 已不 markLoaded（v1.0.47 P1-1），“已标记
@@ -3657,7 +3694,7 @@ fun PlayerScreen(
                     switchNotice = null
                     // v1.0.27：位置在走 = 画面在渲染，首帧已出（防个别
                     // 引擎没报 RENDERING_START 时首帧看门狗误触发）。
-                    firstFrameDone = true
+                    markFirstFrame()
                     // v1.0.101 P2：直播退避清零需连续前进满 3 秒
                     // ——单拍前进（抖一下）不清零，否则死流偶尔动
                     // 一拍就把重试梯子重置、永远到不了换同名地址。
@@ -3674,8 +3711,6 @@ fun PlayerScreen(
                         }
                     }
                     // v1.0.43 P1-26：位置在小步前进 = 上次 seek 已落地，
-                    // seek 累加基数作废（下次 seekBy 重新读引擎实时位置）。
-                    lastSeekTarget = -1L
                 }
                 // v1.0.21 A：位置动了 = seek 已生效（或正在正常播放），
                 // seeking 标志清掉；否则标志一直挂着，每次冻住都会重新
@@ -3911,12 +3946,6 @@ fun PlayerScreen(
     }
     // v1.0.15 阶段 3：中央闪示 1 秒后自动消失（拖动 seek 时每动一下就
     // 续 1 秒，松手后才消失）。
-    LaunchedEffect(centerFlashTick) {
-        if (centerFlash != null) {
-            delay(1000)
-            centerFlash = null
-        }
-    }
     // v1.0.44 竖屏进页：点播放进播放页不再强制横屏（v1.0.9 的进场锁横屏 +
     // 隐藏系统栏已删，用户明确要竖屏播；MainActivity 也没在 Manifest 里锁
     // 方向，进场按当前方向播）；横屏只走全屏按钮。enterFullscreen /
@@ -3970,7 +3999,9 @@ fun PlayerScreen(
         try {
             activity?.let {
                 val controller = WindowInsetsControllerCompat(it.window, it.window.decorView)
-                if (isLandscape) {
+                // v1.0.116：内嵌不藏系统栏（详情/直播页横屏时系统栏
+                // 归页面管，内嵌小窗藏栏会把整页状态栏吞掉）。
+                if (isLandscape && !embedded) {
                     controller.systemBarsBehavior =
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -3993,7 +4024,13 @@ fun PlayerScreen(
         }
         delay(400)
         textureViewRef.value?.let { applyVideoTransform(it) }
-        if (!userPaused && !backgroundPaused) {
+        // v1.0.116：横竖切换不无条件 play——用户暂停/后台/已播完/
+        // 报错/解析切换中都不覆盖暂停态续播。
+        if (shouldResumeAfterOrientation(
+                userPaused, backgroundPaused, endedNotice,
+                playerError, epLoading, switching,
+            )
+        ) {
             try { if (!currentEngine.isPlaying()) currentEngine.play() } catch (_: Exception) {}
         }
     }
@@ -4111,7 +4148,15 @@ fun PlayerScreen(
                 // v1.0.45：内嵌退出时不调 exitFullscreen——内嵌本来就是竖屏，
                 // 点全屏交接时内嵌先销毁、整页后脚才进横屏，兜底的强制竖屏会
                 // 把刚要进的横屏打回去（方向闪一下再转回来）。
-                if (!embedded) exitFullscreen()
+                if (!embedded) {
+                    // v1.0.116：退出恢复进场方向+系统栏，不强制竖屏。
+                    activity?.let {
+                        it.requestedOrientation = entryOrientation
+                        val controller = WindowInsetsControllerCompat(it.window, it.window.decorView)
+                        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                        controller.show(WindowInsetsCompat.Type.systemBars())
+                    }
+                }
                 activity?.let {
                     // v1.0.16 P0-2：退出播放器时恢复进场前的窗口亮度
                     // （-1 = 跟随系统）；旧代码只恢复方向和系统栏，窗口亮度
@@ -4242,7 +4287,8 @@ fun PlayerScreen(
     // v1.0.78 C 组：底栏胶囊按钮与“更多”菜单已随 FongMi 控制层去掉，
     // 入口剩左侧拉手、左缘右滑、键盘 ← 与直播操作行“首页”格。
     fun openChannelList() {
-        if (!isLive) return
+        // v1.0.116：内嵌不画频道列表面板，开了只会吞返回键。
+        if (!isLive || embedded) return
         panel = ""
         infoCardOpen = false
         channelListOpen = true
@@ -4298,6 +4344,7 @@ fun PlayerScreen(
         buffering = false
         playing = false
         firstFrameDone = false
+        detectedLive = false
         userPaused = false
         SharedEngineHolder.liveStallStateFor(ch.url).reset()
         stallDetector.reset()
@@ -4330,8 +4377,6 @@ fun PlayerScreen(
         val cur = curLiveChannel ?: return
         val lines = sameNameLiveLines(Repo.liveChannels.toList(), cur.name)
         if (lines.size <= 1) {
-            centerFlash = "只有 1 条线路"
-            centerFlashTick++
             poke()
             return
         }
@@ -4341,8 +4386,6 @@ fun PlayerScreen(
         } else {
             switchLiveChannel(lines[nextIdx], showOsd = false)
         }
-        centerFlash = "线路 ${nextIdx + 1}/${lines.size}"
-        centerFlashTick++
         poke()
     }
     // v1.0.21 A：统一 seek 入口——先立 seeking 标志再调 engine.seekTo，
@@ -4350,9 +4393,6 @@ fun PlayerScreen(
     // 立标志（位置不动 + 缓冲时看门狗仍暂停，上限 45 秒兜底）。
     fun doSeek(ms: Long) {
         seeking = true
-        // v1.0.43 P1-26：绝对位置 seek（进度条/拖动/跳过片头）清掉 seekBy
-        // 的累加基数；seekBy 自己在调完 doSeek 后再把基数设成新目标。
-        lastSeekTarget = -1L
         try {
             engine.seekTo(ms)
         } catch (_: Exception) {
@@ -4492,16 +4532,6 @@ fun PlayerScreen(
     // 在面板打开那一刻算一次，面板内手动切组/倒序不受影响。
     LaunchedEffect(panel) {
         if (panel == "episodes") epGroup = episodeGroupIndexFor(curEp, video.episodes, epDesc)
-    }
-    fun seekBy(deltaMs: Long) {
-        // v1.0.43 P1-26：不读 500ms 轮询的旧 pos——读引擎实时位置；连续
-        // 点按时以上次 seek 的目标为基数累加（引擎位置还没跟上时也不丢
-        // 第二次 seek）。
-        val livePos = try { engine.position() } catch (_: Exception) { pos }
-        val durMs = try { engine.duration() } catch (_: Exception) { dur }.coerceAtLeast(0L)
-        val target = accumulateSeekTarget(lastSeekTarget, livePos, deltaMs, durMs)
-        doSeek(target)
-        lastSeekTarget = target
     }
     // v1.0.15 阶段 3：双击切换时不呼出控制层（showControls=false），
     // 只闪一下“已暂停/继续播放”；中央按钮点按时控制层本来就显示着。
@@ -4691,6 +4721,12 @@ fun PlayerScreen(
                     ) {
                         if (!enterPip()) onBack()
                     } else {
+                        // v1.0.116：关闭档内嵌返回真停（直播清恢复快照）。
+                        if (backgroundLeaveAction(AppSettings.backgroundMode.value) == BackgroundLeaveAction.STOP) {
+                            try { currentEngine.pause() } catch (_: Exception) {}
+                            if (isLive) SharedEngineHolder.takeLiveRestore()
+                            SharedEngineHolder.clearInlineRestore(archiveVideoId)
+                        }
                         onBack()
                     }
                 }
@@ -4717,6 +4753,9 @@ fun PlayerScreen(
                     }
                     BackgroundLeaveAction.STOP -> {
                         try { currentEngine.pause() } catch (_: Exception) {}
+                        // v1.0.116：关闭档直播也不续播——清直播恢复快照，
+                        // 回直播页不再自动接上旧台出声。
+                        if (isLive) SharedEngineHolder.takeLiveRestore()
                         SharedEngineHolder.clearInlineRestore(archiveVideoId)
                         exitFullscreen()
                         onBack()
@@ -4731,11 +4770,8 @@ fun PlayerScreen(
     // 与 MainActivity 的启用条件互斥（面板空时本 Handler 禁用，交给
     // MainActivity；面板非空时本 Handler 消费，MainActivity 的不触发），
     // 两路不同时消费。panel 是本文件内的 String 状态（"" = 没开面板）。
-    BackHandler(enabled = embedded && (panel.isNotEmpty() || channelListOpen || infoCardOpen)) {
-        // v1.0.72：内嵌时系统返回也先关频道列表/信息卡，再关面板。
-        if (channelListOpen) channelListOpen = false
-        else if (infoCardOpen) infoCardOpen = false
-        else panel = ""
+    BackHandler(enabled = embedded && panel.isNotEmpty()) {
+        panel = ""
     }
     // v1.0.45：内嵌时禁用自己的 BackHandler——详情页/直播页的返回由
     // MainActivity 的 popBack 管（详情页返回退出详情页并停播）；内嵌
@@ -4825,8 +4861,6 @@ fun PlayerScreen(
                                 prevSpeed = speed
                                 // v1.0.43 P1-17：长按 2x 是临时加速，不持久化（松手即恢复）。
                                 speed = 2.0f
-                                centerFlash = "2.0x 快进中"
-                                centerFlashTick++
                             }
                         }
                         // v1.0.43 P1-21：把长按任务挂到共享句柄上，拖动
@@ -4839,7 +4873,6 @@ fun PlayerScreen(
                             // v1.0.15 阶段 3：长按 2 倍速——按住 500ms 切 2.0x，
                             // 松手恢复原倍速；长按松手不触发点按（直接跳过）。
                             speed = prevSpeed
-                            centerFlash = null
                             lastTapUpMs = 0L
                             return@awaitEachGesture
                         }
@@ -4861,8 +4894,6 @@ fun PlayerScreen(
                             // 是 ±10 秒快进快退，seek 改走横向滑动）。
                             val wasPlaying = playing
                             togglePlay(showControls = false)
-                            centerFlash = if (wasPlaying) "已暂停" else "继续播放"
-                            centerFlashTick++
                         } else {
                             // 第一击：抬手立即响应单击，不等双击窗口。
                             lastTapUpMs = now
@@ -4965,8 +4996,6 @@ fun PlayerScreen(
                                         val target = (startPos + accX / size.width * 120_000).toLong()
                                             .coerceIn(0L, dur.coerceAtLeast(0L))
                                         dragSeekTarget = target
-                                        centerFlash = if (accX >= 0) "快进至 ${fmt(target)}" else "快退至 ${fmt(target)}"
-                                        centerFlashTick++
                                     }
                                 } else if (dir == 2) {
                                     if (isLeft) {
@@ -5087,7 +5116,7 @@ fun PlayerScreen(
                                         SharedEngineHolder.invalidate(engineKey)
                                         playerEpoch++
                                     }
-                                } else loadEpisode(curEp, force = true)
+                                } else loadEpisode(if (failedTargetEp > 0) failedTargetEp else curEp, force = true)
                                 poke()
                             }
                         }
@@ -5302,14 +5331,13 @@ fun PlayerScreen(
                             FongMiControlIconBtn(FongMiInfoIcon, "信息") { togglePanel("info") }
                             FongMiControlIconBtn(if (isKept) FongMiKeepOnIcon else FongMiKeepOffIcon, if (isKept) "已收藏" else "收藏") {
                                 Repo.toggleFav(archiveVideoId, video.title, video.pic)
-                                centerFlash = if (Repo.favorites.contains(archiveVideoId)) "已收藏" else "已取消收藏"
-                                centerFlashTick++
                                 poke()
                             }
                             FongMiControlIconBtn(Icons.Outlined.Settings, "设置") { togglePanel("settings") }
                         } else {
                             FongMiControlIconBtn(AppIcons.Cast, "投屏") { togglePanel("cast") }
-                            FongMiControlIconBtn(FongMiInfoIcon, "信息") { infoCardOpen = true; poke() }
+                            // v1.0.116：内嵌不画信息钮（信息卡只在全屏画）。
+                            if (!embedded) FongMiControlIconBtn(FongMiInfoIcon, "信息") { infoCardOpen = true; poke() }
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -5384,8 +5412,6 @@ fun PlayerScreen(
                                 // gone）；点按提示当前地址已由解析接口返回。
                                 if (usedParse) {
                                     FongMiControlCell("解析") {
-                                        centerFlash = "当前地址已由解析接口返回"
-                                        centerFlashTick++
                                         poke()
                                     }
                                 }
@@ -5403,8 +5429,6 @@ fun PlayerScreen(
                                 FongMiControlCell("解码 ${decodeModeLabel(decodeMode)}") {
                                     val next = nextDecodeMode(decodeMode)
                                     AppSettings.setPlayDecodeMode(next)
-                                    centerFlash = "解码：${decodeModeLabel(next)}"
-                                    centerFlashTick++
                                     poke()
                                 }
                                 // v1.0.81：解码格与内核格之间多留 8dp（两格
@@ -5422,8 +5446,6 @@ fun PlayerScreen(
                                 FongMiControlCell("内核 ${engineModeLabel(engineMode)}") {
                                     val next = nextEngineMode(engineMode)
                                     AppSettings.setPlayEngineMode(next)
-                                    centerFlash = "内核：${engineModeLabel(next)}"
-                                    centerFlashTick++
                                     poke()
                                 }
                                 // 字幕：点按开字幕面板。
@@ -5431,7 +5453,8 @@ fun PlayerScreen(
                             } else {
                                 // 换台：点按打开频道列表（原分组名格改名——
                                 // 用户要的是“换台”这个动作，不是分组名）。
-                                FongMiControlCell("换台") { openChannelList() }
+                                // v1.0.116：内嵌直播不画“换台”（频道列表面板只在全屏画，内嵌点了是死按钮还吞返回）。
+                                if (!embedded) FongMiControlCell("换台") { openChannelList() }
                                 // 来源：仅多线路时显示，文案“来源 N”（FongMi
                                 // 运行时填“来源 N”，单线路时隐藏），点按换下一条线路。
                                 if (liveLineCount > 1) {
@@ -5441,8 +5464,6 @@ fun PlayerScreen(
                                 // 1.0f else speed)），倍速改不了——格文案即真实
                                 // 倍速值“1.0x”，点按诚实提示。
                                 FongMiControlCell("倍速 1.0x") {
-                                    centerFlash = "直播不支持倍速"
-                                    centerFlashTick++
                                     poke()
                                 }
                                 // 比例：格文案即当前画面比例名，点按开画面面板。
@@ -5454,8 +5475,6 @@ fun PlayerScreen(
                                 FongMiControlCell("解码 ${decodeModeLabel(decodeMode)}") {
                                     val next = nextDecodeMode(decodeMode)
                                     AppSettings.setPlayDecodeMode(next)
-                                    centerFlash = "解码：${decodeModeLabel(next)}"
-                                    centerFlashTick++
                                     poke()
                                 }
                                 // v1.0.81：解码格与内核格之间多留 8dp（见点播分支）。
@@ -5468,14 +5487,10 @@ fun PlayerScreen(
                                 FongMiControlCell("内核 ${if (useExoEngine) "Exo" else "系统"}") {
                                     val next = nextEngineMode(engineMode)
                                     AppSettings.setPlayEngineMode(next)
-                                    centerFlash = "内核：${engineModeLabel(next)}"
-                                    centerFlashTick++
                                     poke()
                                 }
                                 // 字幕：直播暂无字幕切换，诚实提示。
                                 FongMiControlCell("字幕") {
-                                    centerFlash = "直播暂无字幕切换"
-                                    centerFlashTick++
                                     poke()
                                 }
                             }
@@ -5882,15 +5897,11 @@ fun PlayerScreen(
                                     PanelRow(label = "播放器核心", desc = engineModeLabel(engineMode), selected = false) {
                                         val next = nextEngineMode(engineMode)
                                         AppSettings.setPlayEngineMode(next)
-                                        centerFlash = "播放器核心：${engineModeLabel(next)}"
-                                        centerFlashTick++
                                         poke()
                                     }
                                     PanelRow(label = "解码方式", desc = decodeModeLabel(decodeMode), selected = false) {
                                         val next = nextDecodeMode(decodeMode)
                                         AppSettings.setPlayDecodeMode(next)
-                                        centerFlash = "解码：${decodeModeLabel(next)}"
-                                        centerFlashTick++
                                         poke()
                                     }
                                     PanelRow(label = "倍速", desc = "${speed}x", selected = false) { togglePanel("speed") }
@@ -6204,17 +6215,6 @@ private fun PlayerSeekBarSection(
     )
 }
 
-/** v1.0.43 P2-17：时间行小作用域（同上，只读 pos/dur 的 State）。
- * v1.0.46：fontSize 可调——内嵌 12sp（与进度条同行），整页默认 13sp。 */
-@Composable
-private fun PlayerTimeLabel(posState: State<Long>, durState: State<Long>, fontSize: TextUnit = 13.sp) {
-    val pos by posState
-    val dur by durState
-    Text(
-        "${fmt(pos)} / ${fmt(dur)}",
-        color = Color.White, fontSize = fontSize, maxLines = 1, softWrap = false,
-    )
-}
 
 /** v1.0.43 P2-17：外挂字幕当前 cue 小作用域（控制层显示时抬高到底栏上方，
  * 隐藏时贴底；白字 + 黑阴影，任何画面都看得清）——cue 按 pos 实时算，

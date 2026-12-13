@@ -41,7 +41,7 @@ import java.util.concurrent.TimeUnit
  * 206 + Content-Range 原样回传。纯 java.net，不引新依赖，JVM 可单测。
  */
 object LocalProxy {
-    private data class Session(val target: String, val headers: Map<String, String>)
+    private data class Session(val target: String, val headers: Map<String, String>, val allowLocalTarget: Boolean = false)
 
     private val sessions = Collections.synchronizedMap(mutableMapOf<String, Session>())
 
@@ -114,12 +114,18 @@ object LocalProxy {
      * v1.0.25 P2：会话只留最近 64 个——以前只增不减，播得越多
      * 攒得越多（小泄漏）；旧会话本来也不会再被播。 */
     @Synchronized
-    fun urlFor(target: String, headers: Map<String, String>): String {
+    fun urlFor(
+        target: String,
+        headers: Map<String, String>,
+        // v1.0.116：仅 Node origin 本机地址由调用方核对 origin 后
+        // 传 true；普通会话本机/内网目标仍在 serve 处拒绝。
+        allowLocalTarget: Boolean = false,
+    ): String {
         val port = ensureStarted()
         // v1.0.29 P2：会话号改随机 token（以前是顺序 s1、s2…，本机别的
         // App 猜到就能借代理把带 Cookie 的请求发到任意地址）。
         val id = UUID.randomUUID().toString().replace("-", "").take(16)
-        sessions[id] = Session(target, headers)
+        sessions[id] = Session(target, cleanProxyHeaders(headers), allowLocalTarget)
         while (sessions.size > 64) {
             val oldest = sessions.keys.firstOrNull() ?: break
             sessions.remove(oldest)
@@ -132,6 +138,30 @@ object LocalProxy {
      * v1052 part6 B-18：port() 访问器已删（生产零调用），取端口一律
      * 调 ensureRunning()（未启动时拉起，已启动时直接返回绑定端口）。 */
     fun ensureRunning(): Int = ensureStarted()
+
+    /**
+     * v1.0.116：会话头清洗（纯函数）——去掉逐跳/长度类头
+     * （Host/Content-Length/Connection/Transfer-Encoding/
+     * Accept-Encoding 由代理自己定），头名只留 token 字符、
+     * 头值剥 CR/LF 与控制字符，防蜘蛛/接口返回的脏头注入
+     * 请求行或让 OkHttp 抛错整流失败。
+     */
+    internal fun cleanProxyHeaders(headers: Map<String, String>): Map<String, String> {
+        val drop = setOf("host", "content-length", "connection", "transfer-encoding", "accept-encoding")
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in headers) {
+            val name = k.trim()
+            if (name.isEmpty() || name.lowercase() in drop) continue
+            if (!name.all { it.isLetterOrDigit() || it in "!#$%&'*+-.^_`|~" }) continue
+            val value = v.filter { it == '\t' || it.code in 0x20..0x7e || it.code > 0x7f }.trim()
+            if (value.isNotEmpty()) out[name] = value
+        }
+        return out
+    }
+
+    /** v1.0.116：响应头值/类型清洗（纯函数）——剥 CR/LF 防注入。 */
+    internal fun cleanHeaderValue(v: String): String =
+        v.filter { it == '\t' || it.code in 0x20..0x7e || it.code > 0x7f }.trim()
 
     /**
      * v1.0.33：把本机代理地址解回原始地址 + 会话头（纯函数，只认严格
@@ -389,7 +419,11 @@ object LocalProxy {
         // v1.0.101 P0-2：跨 host 分片不再回 400——会话头在
         // fetchAndServe 里按 headersForProxyTarget 过滤（剥
         // Cookie/Authorization，留 Referer/Origin/UA）。
-        if (!PageParser.validRemoteUrl(target)) {
+        // v1.0.116：本机目标只放行注册时已核对 Node origin 的会话
+        // 且目标与注册目标同 origin；?u= 换到其他本机端口仍拒。
+        val localOk = session.allowLocalTarget &&
+            isNodeOriginUrl(target, session.target)
+        if (!localOk && !PageParser.validRemoteUrl(target)) {
             writeSimple(out, 400, "text/plain", "bad target".toByteArray(Charsets.UTF_8))
             return
         }
@@ -500,10 +534,11 @@ object LocalProxy {
         @Suppress("UNCHECKED_CAST")
         val extraHeaders = result.getOrNull(3) as? Map<String, String> ?: emptyMap()
         try {
+            val safeStatus = status.coerceIn(100, 599)
             val head = StringBuilder()
-            head.append("HTTP/1.1 $status ${if (status == 206) "Partial Content" else "OK"}\r\n")
-            head.append("Content-Type: $mime\r\n")
-            for ((k, v) in extraHeaders) {
+            head.append("HTTP/1.1 $safeStatus ${if (safeStatus == 206) "Partial Content" else "OK"}\r\n")
+            head.append("Content-Type: ${cleanHeaderValue(mime).ifEmpty { "application/octet-stream" }}\r\n")
+            for ((k, v) in cleanProxyHeaders(extraHeaders)) {
                 if (k.equals("Content-Type", ignoreCase = true)) continue
                 head.append("$k: $v\r\n")
             }
@@ -599,7 +634,7 @@ object LocalProxy {
                     } catch (_: Exception) {
                         null
                     }
-                    if (next != null && PageParser.redirectTargetAllowed(target, next)) {
+                    if (next != null && PageParser.redirectTargetAllowed(target, next, allowLocal = session.allowLocalTarget && isNodeOriginUrl(next, session.target))) {
                         redirects++
                         hopHeaders = redirectHeadersForProxy(currentUrl, next, hopHeaders)
                         currentUrl = next
@@ -691,7 +726,7 @@ object LocalProxy {
             val isGzip = contentEncoding == "gzip"
             val head = StringBuilder()
             head.append("HTTP/1.1 $code ${if (code == 206) "Partial Content" else "OK"}\r\n")
-            if (contentType.isNotEmpty()) head.append("Content-Type: $contentType\r\n")
+            if (contentType.isNotEmpty()) head.append("Content-Type: ${cleanHeaderValue(contentType)}\r\n")
             if (!isGzip) finalResp.header("Content-Length")?.let { head.append("Content-Length: $it\r\n") }
             if (contentEncoding != null && contentEncoding != "identity" && !isGzip) {
                 head.append("Content-Encoding: $contentEncoding\r\n")

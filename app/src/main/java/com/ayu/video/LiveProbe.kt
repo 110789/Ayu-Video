@@ -99,6 +99,14 @@ fun isUpstreamErrorClipUrl(url: String): Boolean {
  * HTTP 5xx 是服务端临时故障，也判 UNKNOWN；HTTP 200 但 0 字节同理
  * （可能是服务端一时没吐数据）。
  */
+/** v1.0.116：探针 HTTP 码分类（纯函数）。 */
+fun probeHttpVerdict(code: Int): ProbeResult = when {
+    code in 500..599 -> ProbeResult(ProbeVerdict.UNKNOWN, "HTTP $code（服务端临时故障，保留）")
+    code == 401 || code == 403 || code == 429 ->
+        ProbeResult(ProbeVerdict.UNKNOWN, "HTTP $code（鉴权/防盗链/限流，保留）")
+    else -> ProbeResult(ProbeVerdict.UNPLAYABLE, "HTTP $code")
+}
+
 fun probeFailureVerdict(e: Exception): ProbeResult = when (e) {
     is java.net.ConnectException -> ProbeResult(ProbeVerdict.UNKNOWN, "连接被拒绝（网络异常，保留）")
     is java.net.UnknownHostException -> ProbeResult(ProbeVerdict.UNKNOWN, "域名无法解析（网络异常，保留）")
@@ -222,14 +230,11 @@ suspend fun probePlayable(urlStr: String, totalTimeoutMs: Long = 15_000, headers
                 ua = MacCms.TVBOX_UA
                 continue
             }
-            // v1.0.29 P0-3：4xx（404/403 等）是明确死链；5xx 是服务端
-            // 临时故障（过载/重启），不断言死，判 UNKNOWN 保留。
+            // v1.0.116：401/403/429 不判死——鉴权/防盗链/限流时
+            // 播放器带头或稍后重试可能能播，判 UNKNOWN 保留；
+            // 404/410 等其余 4xx 仍判死，5xx 保留。
             if (code !in 200..299) {
-                return@withContext if (code in 500..599) {
-                    ProbeResult(ProbeVerdict.UNKNOWN, "HTTP $code（服务端临时故障，保留）")
-                } else {
-                    ProbeResult(ProbeVerdict.UNPLAYABLE, "HTTP $code")
-                }
+                return@withContext probeHttpVerdict(code)
             }
             // v1.0.28：上游错误短片（见 isUpstreamErrorClipUrl）——内容是
             // 合法 mp4，探针会误判 PLAYABLE；直接判 UNPLAYABLE，过滤隐藏。

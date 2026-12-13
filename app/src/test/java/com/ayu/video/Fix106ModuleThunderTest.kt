@@ -52,8 +52,8 @@ class Fix106ModuleThunderTest {
         assertTrue(LiveStreamDetect.hasLiveHint("https://cdn.example.com/x", "虎牙_阿里_flv"))
         assertFalse(LiveStreamDetect.hasLiveHint("https://cdn.example.com/movie.mp4", "电影"))
         // 假时长几秒跑完 / 无时长 / 位置超时长还在播。
-        assertTrue(LiveStreamDetect.durationLooksLive(6_000, 8_000, true))
-        assertTrue(LiveStreamDetect.durationLooksLive(15_000, 0, true))
+        assertTrue(LiveStreamDetect.durationLooksLive(11_000, 8_000, true))
+        assertTrue(LiveStreamDetect.durationLooksLive(35_000, 0, true))
         assertTrue(LiveStreamDetect.durationLooksLive(40_000, 30_000, true))
         // 正常点播与短视频不误判。
         assertFalse(LiveStreamDetect.durationLooksLive(600_000, 3_600_000, true))
