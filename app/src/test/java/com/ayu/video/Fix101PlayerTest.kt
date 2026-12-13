@@ -76,10 +76,10 @@ class Fix101PlayerTest {
 
     @Test
     fun uncertainGrace_byReason() {
-        assertEquals(1_000L, MacCms.uncertainGraceMs("直链 HTTP 403（未证实已死）"))
-        assertEquals(1_000L, MacCms.uncertainGraceMs("直链 HTTP 401（未证实已死）"))
-        assertEquals(3_000L, MacCms.uncertainGraceMs("网络异常：直链请求失败：timeout"))
-        assertEquals(2_000L, MacCms.uncertainGraceMs("直链 HTTP 500（未证实已死）"))
+        assertEquals(600L, MacCms.uncertainGraceMs("直链 HTTP 403（未证实已死）")) // v1.0.120
+        assertEquals(600L, MacCms.uncertainGraceMs("直链 HTTP 401（未证实已死）"))
+        assertEquals(1_500L, MacCms.uncertainGraceMs("网络异常：直链请求失败：timeout"))
+        assertEquals(1_000L, MacCms.uncertainGraceMs("直链 HTTP 500（未证实已死）"))
     }
 
     // ---- 解析 P1-3：appendRaw 与非 http scheme ----

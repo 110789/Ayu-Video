@@ -40,24 +40,47 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-      # v1.0.116：发布前先跑全量单测，不过不编包不发 Release
-      # Maven 429 等网络失败等后重试至多 5 次（等 60/120/240/300s），
-      # 不跳过单测；settings 里 Maven Central 镜像优先是主防线。
+      # quickjs-jvm 单测原生库链 libc++.so.1/libc++abi.so.1，
+      # runner 系统里没有（本地靠 ../.toolchain/lib 兜底，CI 无此目录），
+      # 不装则 54 个 JS 相关单测 UnsatisfiedLinkError 全挂——
+      # 这是此前 CI 单测步一直失败的真因，不是 429。
+      - name: Install libc++ for QuickJS unit tests
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libc++1 libc++abi1
+      # 发布前先跑全量单测，不过不编包不发 Release，不跳过单测。
+      # settings 只走 Maven Central Google 镜像（无源站）防 429；
+      # 失败先打印日志尾部，只对 429/网络类失败重试（真测试失败
+      # 立即停，不再盲重试 5 次耗 20 分钟掩盖真因）。
       - name: Unit tests (retry on network 429)
         run: |
           waits="60 120 240 300"
           for i in 1 2 3 4 5; do
-            if gradle :app:testDebugUnitTest --no-daemon; then
+            if gradle :app:testDebugUnitTest --no-daemon 2>&1 | tee unit-test.log; then
               exit 0
+            fi
+            echo "===== unit test log tail (attempt $i) ====="
+            tail -n 100 unit-test.log
+            if ! grep -qiE '429|Too Many Requests|Could not (GET|HEAD|resolve)|Connection (reset|timed out)|Read timed out' unit-test.log; then
+              echo "Not a network/429 failure, do not retry"
+              exit 1
             fi
             if [ "$i" -eq 5 ]; then
               echo "Unit tests failed after 5 attempts"
               exit 1
             fi
             w=$(echo $waits | cut -d' ' -f$i)
-            echo "Attempt $i failed, waiting ${w}s before retry"
+            echo "Attempt $i network failure, waiting ${w}s before retry"
             sleep $w
           done
+      - name: Upload unit test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: |
+            unit-test.log
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: ignore
       # 只编 Release（开 R8），失败就失败，不回退 debug 包
       - run: gradle assembleRelease --no-daemon
       - name: Read version

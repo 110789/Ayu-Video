@@ -52,8 +52,8 @@ class Fix99Test {
 
     @Test
     fun speedCaps_graceAndSniffDelay() {
-        assertEquals(1_000L, MacCms.UNCERTAIN_GRACE_MS)
-        assertEquals(1_200L, MacCms.GENERIC_SNIFF_DELAY_MS)
+        assertEquals(600L, MacCms.UNCERTAIN_GRACE_MS) // v1.0.120
+        assertEquals(800L, MacCms.GENERIC_SNIFF_DELAY_MS) // v1.0.120
         val mac = readFile("MacCms.kt")
         assertTrue(mac.contains("attempt(headers, false, 1_500)"))
         assertTrue(mac.contains("delay(GENERIC_SNIFF_DELAY_MS)"))

@@ -2130,81 +2130,145 @@ object MacCms {
                 )
             }
             resolveCacheGet(url, cleanHeaders, cacheContext)?.let { return@withContext ResolveOutcome(it, "") }
-            var lastReason = ""
-            // v1.0.83 快路：/play/ 页猜 index.m3u8 或本身就是 m3u8。
-            if (url.contains("/play/")) {
-                val cand = url.trimEnd('/') + "/index.m3u8"
-                if (headIsM3u8(cand, cleanHeaders)) {
-                    return@withContext cachedResolve(
-                        url,
-                        ResolvedPlay(cand, headerOf(cleanHeaders, "Referer").orEmpty(), "播放页 index.m3u8", cleanHeaders),
-                        cleanHeaders,
-                        cacheContext,
-                    )
-                }
-                val (code, isM3u8, err) = probeMaster(url, cleanHeaders)
-                if (code in 200..299 && isM3u8) {
-                    return@withContext cachedResolve(
-                        url,
-                        ResolvedPlay(url, headerOf(cleanHeaders, "Referer").orEmpty(), "播放页本身就是 m3u8", cleanHeaders),
-                        cleanHeaders,
-                        cacheContext,
-                    )
-                } else {
-                    lastReason = "播放页 $err"
-                }
-            }
-            // v1.0.83 快路：/share/ 短链跟跳转到直链/m3u8。
-            if (url.contains("/share/")) try {
-                val reqHeaders = verifyHeaders(url, cleanHeaders)
-                val r = AppHttp.get(url, reqHeaders, 9_000, 64)
-                val code = r.code
-                val finalUrl = r.finalUrl
-                val ct = (r.contentType ?: "").lowercase()
-                if (code in 200..299 && isVideoFormat(finalUrl)) {
-                    return@withContext cachedResolve(
-                        url,
-                        ResolvedPlay(finalUrl, headerOf(cleanHeaders, "Referer").orEmpty(), "跳转后直链", cleanHeaders),
-                        cleanHeaders,
-                        cacheContext,
-                    )
-                } else if (code in 400..499) {
-                    lastReason = "短链 HTTP $code（已失效）"
-                } else if (ct.contains("mpegurl")) {
-                    return@withContext cachedResolve(
-                        url,
-                        ResolvedPlay(finalUrl, headerOf(cleanHeaders, "Referer").orEmpty(), "跳转后 m3u8", cleanHeaders),
-                        cleanHeaders,
-                        cacheContext,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
             val selectedParses = selectParsesForPlayUrl(playUrl, parses)
             val parsesToUse = when {
                 selectedParses == null -> parses
                 selectedParses.isEmpty() -> parses
                 else -> selectedParses
             }
-            val pr = resolveViaParses(
-                url, parsesToUse, cleanHeaders, onStep, flag,
-                playTimeoutSec = playTimeoutSec, click = click,
-                allParses = parses,
-            )
-            if (pr.play != null) {
-                // v1.0.89：验活不确定的 HLS 经本地代理带头转发试播；
-                // 未验活结果不进缓存（v1.0.88 口径）。
-                val final = wrapForPlayer(pr.play)
-                if (pr.play.verified) {
-                    resolveCachePut(url, pr.play, cleanHeaders, cacheContext)
+            // v1.0.120：/play/、/share/ 快路与解析竞速并行、先出可播
+            // 地址先播、败者取消——旧逻辑快路串行在前（/share/ 跟
+            // 跳转封顶 9 秒、/play/ 两次探测），慢快路把解析接口+
+            // 嗅探整轮堵在后面，起播白等。快路结果口径不变（猜
+            // index.m3u8 仍先 headIsM3u8 证实、跳转后仍须视频格式/
+            // mpegurl），解析竞速的验活/宽限/广告过滤不变；只是
+            // 谁先拿到可播地址谁赢，总等待取两者较短者而非相加。
+            // 无快路形态时与旧逻辑完全一致（单跑解析竞速）。
+            val parseTask: suspend () -> ResolveOutcome = {
+                val pr = resolveViaParses(
+                    url, parsesToUse, cleanHeaders, onStep, flag,
+                    playTimeoutSec = playTimeoutSec, click = click,
+                    allParses = parses,
+                )
+                if (pr.play != null) {
+                    // v1.0.89：验活不确定的 HLS 经本地代理带头转发
+                    // 试播；未验活结果不进缓存（v1.0.88 口径）。
+                    val final = wrapForPlayer(pr.play)
+                    if (pr.play.verified) {
+                        resolveCachePut(url, pr.play, cleanHeaders, cacheContext)
+                    }
+                    ResolveOutcome(final, "", pr.candidates)
+                } else {
+                    pr
                 }
-                return@withContext ResolveOutcome(final, "", pr.candidates)
             }
-            lastReason = if (lastReason.isEmpty()) pr.reason else "$lastReason；${pr.reason}"
-            ResolveOutcome(null, lastReason)
+            if (!url.contains("/play/") && !url.contains("/share/")) {
+                return@withContext parseTask()
+            }
+            val reasons = mutableListOf<String>()
+            val winner = coroutineScope {
+                firstPlayOutcome(
+                    listOf(
+                        async { fastPathResolve(url, cleanHeaders, cacheContext) },
+                        async { parseTask() },
+                    ),
+                    reasons,
+                )
+            }
+            winner ?: ResolveOutcome(null, reasons.distinct().joinToString("；"))
         }
+
+    /**
+     * v1.0.120：快路（/play/ 猜 index.m3u8、/share/ 跟跳转）本体，
+     * 从 resolvePlayUrlDetailed 串行段原样抽出供并行竞速；判定口径
+     * 与 v1.0.83 快路一致，失败只回原因不判死整线（解析竞速还在跑）。
+     */
+    private fun fastPathResolve(
+        url: String,
+        cleanHeaders: Map<String, String>,
+        cacheContext: String,
+    ): ResolveOutcome {
+        var lastReason = ""
+        // v1.0.83 快路：/play/ 页猜 index.m3u8 或本身就是 m3u8。
+        if (url.contains("/play/")) {
+            val cand = url.trimEnd('/') + "/index.m3u8"
+            if (headIsM3u8(cand, cleanHeaders)) {
+                return cachedResolve(
+                    url,
+                    ResolvedPlay(cand, headerOf(cleanHeaders, "Referer").orEmpty(), "播放页 index.m3u8", cleanHeaders),
+                    cleanHeaders,
+                    cacheContext,
+                )
+            }
+            val (code, isM3u8, err) = probeMaster(url, cleanHeaders)
+            if (code in 200..299 && isM3u8) {
+                return cachedResolve(
+                    url,
+                    ResolvedPlay(url, headerOf(cleanHeaders, "Referer").orEmpty(), "播放页本身就是 m3u8", cleanHeaders),
+                    cleanHeaders,
+                    cacheContext,
+                )
+            } else {
+                lastReason = "播放页 $err"
+            }
+        }
+        // v1.0.83 快路：/share/ 短链跟跳转到直链/m3u8。
+        if (url.contains("/share/")) try {
+            val reqHeaders = verifyHeaders(url, cleanHeaders)
+            val r = AppHttp.get(url, reqHeaders, 9_000, 64)
+            val code = r.code
+            val finalUrl = r.finalUrl
+            val ct = (r.contentType ?: "").lowercase()
+            if (code in 200..299 && isVideoFormat(finalUrl)) {
+                return cachedResolve(
+                    url,
+                    ResolvedPlay(finalUrl, headerOf(cleanHeaders, "Referer").orEmpty(), "跳转后直链", cleanHeaders),
+                    cleanHeaders,
+                    cacheContext,
+                )
+            } else if (code in 400..499) {
+                lastReason = "短链 HTTP $code（已失效）"
+            } else if (ct.contains("mpegurl")) {
+                return cachedResolve(
+                    url,
+                    ResolvedPlay(finalUrl, headerOf(cleanHeaders, "Referer").orEmpty(), "跳转后 m3u8", cleanHeaders),
+                    cleanHeaders,
+                    cacheContext,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+        return ResolveOutcome(null, lastReason)
+    }
+
+    /**
+     * v1.0.120：并行任务先出可播地址先赢（可单测）——任一任务先
+     * 返回 play 非空即胜出并取消其余任务；先返回失败的只记原因、
+     * 继续等其余任务；全部失败返回 null，原因进 reasons。手动
+     * 换线/换集取消外层时 finally 一并取消在途任务，不留后台抢网。
+     */
+    internal suspend fun firstPlayOutcome(
+        tasks: List<Deferred<ResolveOutcome>>,
+        reasons: MutableList<String>,
+    ): ResolveOutcome? {
+        val pending = tasks.toMutableList()
+        try {
+            while (pending.isNotEmpty()) {
+                val done = select<Deferred<ResolveOutcome>> {
+                    pending.forEach { d -> d.onAwait { d } }
+                }
+                pending.remove(done)
+                val r = done.await()
+                if (r.play != null) return r
+                if (r.reason.isNotEmpty()) reasons.add(r.reason)
+            }
+            return null
+        } finally {
+            pending.forEach { it.cancel() }
+        }
+    }
 
     internal enum class MediaKind { MEDIA, HLS, NOT_MEDIA, UNKNOWN }
 
@@ -3166,20 +3230,20 @@ object MacCms {
         verifyReason.contains("HTTP 403") || verifyReason.contains("HTTP 401") ->
             UNCERTAIN_GRACE_MS
         verifyReason.contains("网络异常") || verifyReason.contains("超时") ||
-            isStreamResetError(verifyReason) -> 3_000L
-        else -> 2_000L
+            isStreamResetError(verifyReason) -> 1_500L
+        else -> 1_000L
     }
 
     /** v1.0.90：竞速并发上限（接口任务；通用嗅探单独一个）。 */
     internal const val RACE_CONCURRENCY = 8
 
-    /** v1.0.99：有解析接口时通用嗅探的延后启动（毫秒）。 */
-    internal const val GENERIC_SNIFF_DELAY_MS = 1_200L
+    /** v1.0.99：有解析接口时通用嗅探的延后启动（毫秒）；v1.0.120 缩到 800——只给 JSON 接口一个抢跑窗口，嗅探与解析基本并行，接口慢时不再白等 1.2 秒才开始加载页面。 */
+    internal const val GENERIC_SNIFF_DELAY_MS = 800L
 
     /** v1.0.99：不确定候选的宽限（毫秒，v1.0.90 是 2.5 秒）——
      * 已有可播候选时只等 1 秒看有无已验活者，宽限到立即交播放器
      * 试、取消败者；等满 2.5 秒是纯串行等待，极简壳拿到地址即播。 */
-    internal const val UNCERTAIN_GRACE_MS = 1_000L
+    internal const val UNCERTAIN_GRACE_MS = 600L
 
     /**
      * v1.0.90 竞速收割（可单测）：对照 FongMi ParseJob.superParse

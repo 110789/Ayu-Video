@@ -82,7 +82,7 @@ class Fix90Test {
     @Test
     fun raceConcurrencyCapIsBounded() {
         assertEquals(8, MacCms.RACE_CONCURRENCY)
-        assertEquals(1_000L, MacCms.UNCERTAIN_GRACE_MS) // v1.0.99 宽限缩短
+        assertEquals(600L, MacCms.UNCERTAIN_GRACE_MS) // v1.0.120 宽限再缩短
     }
 
     @Test
