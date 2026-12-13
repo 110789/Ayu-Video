@@ -1,7 +1,5 @@
-name: build
-on:
-  push:
-  workflow_dispatch:
+name: Build
+on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -10,15 +8,15 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: gradle/actions/setup-gradle@v4
-      - run: |
-          chmod +x gradlew 2>/dev/null || true
-          if [ -f gradlew ]; then G=./gradlew; else G=gradle; fi
-          $G assembleRelease --no-daemon || $G assembleDebug --no-daemon
+        with:
+          gradle-version: '9.4.1'
+      - run: gradle assembleRelease --no-daemon || gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: |
-            **/build/outputs/apk/**/*.apk
-          if-no-files-found: warn
+          path: app/build/outputs/apk/**/*.apk
