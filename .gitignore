@@ -1,0 +1,12 @@
+*.apk
+*.keystore
+.gradle/
+app/build/
+build/
+local.properties
+*.iml
+.DS_Store
+__pycache__/
+*.pyc
+.node-runtime/
+app/.cxx/

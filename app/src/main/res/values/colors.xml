@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v1.0.12 启动背景：冷启动时系统先画 windowBackground，再画第一帧。
+         以前用系统默认主题，亮色下是白屏、深色下也是白底闪一下（与 App 深色
+         底 #121214 反差极大）。现在跟 App 的浅/深底一致（见 values-night）。
+         v1.0.70：与启动画面底色对齐——浅色取启动画面底 #F6F6F8（旧值 #F2F3F7
+         只差一线，仍换掉，免得首帧与启动画面之间有一道色差）；深色取启动画面
+         渐变顶色 #0B1D3A（旧值 #101013 是灰黑，与夜色渐变反差明显）。 -->
+    <color name="launch_background">#FFF6F6F8</color>
+</resources>

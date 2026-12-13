@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v1.0.12：只定启动窗口背景（windowBackground），不接管主题色——
+         界面主题仍由 Compose 的 MaterialTheme（跟随系统深浅）画。
+         parent 用 framework 的 DayNight NoActionBar，windowBackground
+         走 @color/launch_background（values / values-night 两套）。 -->
+    <style name="Theme.VideoApp" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/launch_background</item>
+    </style>
+</resources>

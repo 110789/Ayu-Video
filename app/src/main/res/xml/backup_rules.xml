@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.0.47 P2-12：崩溃报告与播放标记不进系统备份——两文件含播放地址
+     （去签名参数后仍是用户观看记录），allowBackup=true 时默认会被备份出去。 -->
+<full-backup-content>
+    <exclude domain="file" path="crash_last.txt" />
+    <exclude domain="file" path="last_play.txt" />
+</full-backup-content>
