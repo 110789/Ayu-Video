@@ -41,19 +41,22 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
       # v1.0.116：发布前先跑全量单测，不过不编包不发 Release
-      # Maven 429 等网络失败等后重试至多 3 次，不跳过单测
+      # Maven 429 等网络失败等后重试至多 5 次（等 60/120/240/300s），
+      # 不跳过单测；settings 里 Maven Central 镜像优先是主防线。
       - name: Unit tests (retry on network 429)
         run: |
-          for i in 1 2 3; do
+          waits="60 120 240 300"
+          for i in 1 2 3 4 5; do
             if gradle :app:testDebugUnitTest --no-daemon; then
               exit 0
             fi
-            if [ "$i" -eq 3 ]; then
-              echo "Unit tests failed after 3 attempts"
+            if [ "$i" -eq 5 ]; then
+              echo "Unit tests failed after 5 attempts"
               exit 1
             fi
-            echo "Attempt $i failed, waiting $((i * 60))s before retry"
-            sleep $((i * 60))
+            w=$(echo $waits | cut -d' ' -f$i)
+            echo "Attempt $i failed, waiting ${w}s before retry"
+            sleep $w
           done
       # 只编 Release（开 R8），失败就失败，不回退 debug 包
       - run: gradle assembleRelease --no-daemon
