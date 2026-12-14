@@ -485,7 +485,6 @@ private fun SplashScreen() {
     // “Ayu”渐变字 + “全能影视”副标题 + 三点加载圆点直接放底上，动画不动。
     val dark = resolveIsDark()
     val accent = if (dark) DarkPrimary else LightPrimary
-    val textBrush = Brush.linearGradient(listOf(accent, FongMiSplashBrandEnd))
     // 加载圆点：三点依次脉冲（预览 .dots 同款）。
     val dotsTransition = rememberInfiniteTransition(label = "splashDots")
     val dotAlphas = listOf(0, 1, 2).map { i ->
@@ -513,7 +512,7 @@ private fun SplashScreen() {
         ) {
             Text(
                 "Ayu",
-                style = TextStyle(brush = textBrush, fontSize = 54.sp, fontWeight = FontWeight.ExtraBold),
+                style = TextStyle(color = MaterialTheme.colorScheme.onBackground, fontSize = 54.sp, fontWeight = FontWeight.ExtraBold),
             )
             Text(
                 "全能影视",
@@ -1121,7 +1120,6 @@ private fun FongMiBottomNav(screen: Screen, onTab: (Screen) -> Unit) {
         Box(
             Modifier.height(60.dp)
                 .navGlassSurface(CircleShape)
-                .border(0.5.dp, glass.sub.copy(alpha = 0.25f), CircleShape)
                 .padding(4.dp),
         ) {
             // 选中淡蓝 pill 整体滑动（单 pill 位移，不拖影）。
@@ -1129,7 +1127,7 @@ private fun FongMiBottomNav(screen: Screen, onTab: (Screen) -> Unit) {
                 Modifier.offset(x = pillOffset.value.dp)
                     .size(width = 76.dp, height = 50.dp)
                     .background(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                        MaterialTheme.colorScheme.surfaceVariant,
                         CircleShape,
                     ),
             )
@@ -1144,7 +1142,7 @@ private fun FongMiBottomNav(screen: Screen, onTab: (Screen) -> Unit) {
                     ) {
                         Icon(
                             icon, contentDescription = label,
-                            tint = if (selected) MaterialTheme.colorScheme.primary else glass.sub,
+                            tint = if (selected) MaterialTheme.colorScheme.onSurface else glass.sub,
                             modifier = Modifier.size(26.dp),
                         )
                     }

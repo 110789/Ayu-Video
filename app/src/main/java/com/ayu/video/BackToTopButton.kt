@@ -93,8 +93,7 @@ fun BackToTopButton(
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(g.top, g.bottom)))
-                .border(1.dp, g.border, CircleShape)
+                .background(g.card)
                 .clickable { scope.launch { listState.scrollToTopSmooth() } },
         ) {
             // v1.0.82 玻璃：火箭用主题强调色（预览 .fab 的图标色是 accent）；

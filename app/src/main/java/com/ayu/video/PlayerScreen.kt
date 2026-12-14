@@ -823,6 +823,32 @@ fun decideBackAction(panelOpen: Boolean): PlayerBackAction =
     }
 
 /**
+ * v1.0.121：横屏全屏返回的决策（纯函数，可单测）——退全屏不是切后台：
+ * 面板开着先关面板，其余一律退回竖屏内嵌同位置继续播。后台播放档位
+ * （画中画/后台音频/关闭）只管真正离开 App（Home/切后台），不许再绑架
+ * 退全屏：旧逻辑关闭档 pause+清恢复快照停播、画中画档进小窗，只有
+ * 后台音频档回内嵌续播，用户横屏按返回就停播（2026-12-14 反馈）。
+ * backgroundMode 参数保留在签名里，就是为了单测能逐档证明结果一致。
+ */
+enum class FullscreenBackAction { CLOSE_PANEL, EXIT_TO_INLINE }
+
+fun decideFullscreenBack(panelOpen: Boolean, backgroundMode: BackgroundMode): FullscreenBackAction =
+    if (panelOpen) FullscreenBackAction.CLOSE_PANEL else FullscreenBackAction.EXIT_TO_INLINE
+
+/**
+ * v1.0.121：全屏画面上下边缘的系统手势区高度（dp）——底部上滑是系统
+ * 回桌面/切后台手势、顶部下拉是通知栏手势。左右边缘返回手势既有排除
+ * 区是 32dp；上下取 40dp 略宽：横屏时拇指起手位置比竖屏更靠内，且
+ * 沉浸模式第一次边缘滑动只唤出系统栏，排除区太窄会让第二次上滑仍被
+ * 判成亮度/音量。只在整页全屏生效，内嵌小窗的上下边不是屏幕边缘。
+ */
+internal const val SYSTEM_GESTURE_EDGE_DP = 40
+
+/** v1.0.121：纵向拖动起手是否落在上下系统手势区（纯函数，可单测）。 */
+internal fun isInSystemGestureEdge(startYPx: Float, heightPx: Int, edgePx: Float): Boolean =
+    heightPx > 0 && edgePx > 0f && (startYPx < edgePx || startYPx > heightPx - edgePx)
+
+/**
  * v1.0.78 C 组：FongMi 控制层图标——pathData 逐字取自 FongMi TV 5.9.3
  * （~/workspace/fongmi-tv-ref/app/src/mobile/res/drawable/ic_control_*.xml，
  * GPL-3.0；NOTES 补来源说明时一并写。本 App 不许动 AppIcons.kt（任务限定
@@ -4150,6 +4176,33 @@ fun PlayerScreen(
             enterFullscreen()
         }
     }
+    // v1.0.121：退全屏回竖屏内嵌的统一出口（系统返回/顶栏返回/错误页
+    // 返回共用）——绝不 pause、绝不清恢复快照、绝不进画中画，与后台
+    // 播放档位无关。退之前先按当前目标刷新恢复快照：快照平时在进全屏/
+    // load/换源时写，但自动换源等路径若漏更新，旧快照地址与引擎对不上
+    // 会让退出处置看不到 restorePending 而 RELEASE 引擎、内嵌真重载；
+    // 这里以当前 playTarget 为准重写，处置必 RETAIN、详情/直播页内嵌
+    // 按快照认领同一引擎同位置续播。地址还没解析出来（空）时不覆盖
+    // 进全屏时写下的好快照。
+    fun exitFullscreenToInline() {
+        if (playTarget.url.isNotBlank()) {
+            if (isLive) {
+                SharedEngineHolder.noteLiveRestore(playTarget.url)
+            } else {
+                val restoreStartMs = computeInlineRestoreStartMs(
+                    InlineHandover.positionFor(archiveVideoId, curEp),
+                    InlineHandover.durationFor(archiveVideoId, curEp),
+                    try { currentEngine.position() } catch (_: Exception) { null },
+                    try { currentEngine.duration() } catch (_: Exception) { null },
+                )
+                SharedEngineHolder.noteInlineRestore(
+                    InlineRestore(archiveVideoId, curEp, playTarget.url, curLineIdx, playTarget.referer, playTarget.headers, restoreStartMs),
+                )
+            }
+        }
+        exitFullscreen()
+        onBack()
+    }
     // v1.0.47 R7：系统栏显隐待方向翻转后再执行——enterFullscreen 只设方向，
     // 这里 isLandscape 变 true 后再 hide；exitFullscreen 只设方向，这里
     // 回竖屏后再 show。首帧进页（竖屏）时跑一次 show，是无操作。
@@ -4842,12 +4895,11 @@ fun PlayerScreen(
         }
     }
     // v1.0.44 返回键不进画中画：返回统一入口——面板开着先关面板（P2-18
-    // 保留）；其余一律退出播放页。v1.0.81 修正：那条规则是“默认唯一画中画”
-    // 时代的防误触（v1.0.43“播放中按返回先试 enterPip()”是横屏点返回进
-    // 桌面的 bug 根因）；现在后台播放是三档可选、默认后台音频，画中画是
-    // 用户在设置里显式选的档，离开（返回/ Home）按选中档走，不再误触——
-    // 画中画档返回进小窗、后台音频档返回回详情页内嵌继续播、关闭档返回
-    // 退出并停播。系统返回（BackHandler）与顶栏返回按钮都走这里。
+    // 保留）；其余一律退出播放页。v1.0.121 修正 v1.0.81 的绑架：退全屏
+    // 不是切后台，不按后台播放档位走——三档一律退回竖屏内嵌同位置继续
+    // 播（decideFullscreenBack）；后台档位只管真正离开 App（Home 的
+    // onLeaveHint、ON_PAUSE/ON_STOP 守卫）。系统返回（BackHandler）与
+    // 顶栏返回按钮都走这里。
     // v1.0.45：内嵌时不走这套——面板开着先关面板，否则直接 onBack()
     //（详情页退出并停播）；内嵌本身不拦截系统返回，BackHandler 只在
     // 整页时启用（见下），判定见 decideEmbeddedBack（EmbeddedPlayer.kt）。
@@ -4892,35 +4944,11 @@ fun PlayerScreen(
             }
             return
         }
-        when (decideBackAction(panel.isNotEmpty())) {
-            PlayerBackAction.CLOSE_PANEL -> panel = ""
-            PlayerBackAction.EXIT_PLAYER -> {
-                // v1.0.81：全屏返回按后台播放档位走——画中画进小窗（失败
-                // 时照原路退出，不让返回键失灵）、后台音频回详情页内嵌
-                // 继续播、关闭退出并停播（停引擎 + 清内嵌恢复快照，详情
-                // 页不再自动续播内嵌）。
-                when (backgroundLeaveAction(AppSettings.backgroundMode.value)) {
-                    BackgroundLeaveAction.ENTER_PIP -> {
-                        if (!enterPip()) {
-                            exitFullscreen()
-                            onBack()
-                        }
-                    }
-                    BackgroundLeaveAction.KEEP_AUDIO -> {
-                        exitFullscreen()
-                        onBack()
-                    }
-                    BackgroundLeaveAction.STOP -> {
-                        try { currentEngine.pause() } catch (_: Exception) {}
-                        // v1.0.116：关闭档直播也不续播——清直播恢复快照，
-                        // 回直播页不再自动接上旧台出声。
-                        if (isLive) SharedEngineHolder.takeLiveRestore()
-                        SharedEngineHolder.clearInlineRestore(archiveVideoId)
-                        exitFullscreen()
-                        onBack()
-                    }
-                }
-            }
+        when (decideFullscreenBack(panel.isNotEmpty(), AppSettings.backgroundMode.value)) {
+            FullscreenBackAction.CLOSE_PANEL -> panel = ""
+            // v1.0.121：只退全屏回内嵌续播——不 pause、不清快照、不进
+            // 画中画，三种后台档位同路（见 decideFullscreenBack）。
+            FullscreenBackAction.EXIT_TO_INLINE -> exitFullscreenToInline()
         }
     }
 
@@ -5062,15 +5090,22 @@ fun PlayerScreen(
                 },
         ) {
             // 画面手势：上下滑调亮度/音量、左右滑快进快退（方向锁定后二选一；
-            // 横向从屏幕左右边缘 32dp 内起手的不算——那是系统边缘返回手势）。
+            // 横向从屏幕左右边缘 32dp 内起手的不算——那是系统边缘返回手势；
+            // v1.0.121：纵向从上下边缘 SYSTEM_GESTURE_EDGE_DP 内起手的不算
+            // ——底部上滑是系统回桌面手势、顶部下拉是通知栏手势，旧逻辑
+            // 全屏纵向一律判亮度/音量把上滑切后台吃掉。只整页全屏排除，
+            // 内嵌小窗上下边不是屏幕边缘、照常调亮度/音量）。
             // v1.0.27：直播也放开纵向手势（亮度/音量）；直播没有时间轴，
-            // 横向不 seek。
+            // 横向不 seek。直播上/下滑快滑换台走 dir==2，边缘起手 dir=3
+            // 同样不会误触发换台。
             Box(
                 Modifier.fillMaxSize()
-                    .pointerInput(locked, isLive) {
+                    .pointerInput(locked, isLive, embedded) {
                         val edgePx = with(density) { 32.dp.toPx() }
+                        val systemEdgePx = with(density) { SYSTEM_GESTURE_EDGE_DP.dp.toPx() }
                         var dir = 0 // 0 未定，1 横向 seek，2 纵向亮度/音量，3 忽略（边缘起手）
                         var startX = 0f
+                        var startY = 0f
                         var startPos = 0L
                         var startValue = 0f
                         var isLeft = false
@@ -5085,6 +5120,7 @@ fun PlayerScreen(
                                 accX = 0f
                                 accY = 0f
                                 startX = offset.x
+                                startY = offset.y
                                 startPos = pos
                                 isLeft = offset.x < size.width / 2
                                 startValue = if (isLeft) brightness else volume
@@ -5138,6 +5174,11 @@ fun PlayerScreen(
                                     }
                                     dir = if (abs(accX) > abs(accY)) {
                                         if (startX < edgePx || startX > size.width - edgePx) 3 else 1
+                                    } else if (!embedded && isInSystemGestureEdge(startY, size.height, systemEdgePx)) {
+                                        // v1.0.121：上下系统手势区起手——不判
+                                        // 亮度/音量（也不触发直播换台），把
+                                        // 这次滑动留给系统回桌面/通知栏。
+                                        3
                                     } else {
                                         2
                                     }

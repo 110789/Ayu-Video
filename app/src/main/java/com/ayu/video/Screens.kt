@@ -148,11 +148,11 @@ fun PosterFallback(v: Video) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(DarkGradientStops)),
+            .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            v.title, color = Color.White.copy(alpha = 0.9f), fontSize = 15.sp,
+            v.title, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(8.dp),
             maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -187,7 +187,7 @@ fun PosterFailed(onRetry: () -> Unit) {
 /** 同上，无影片对象时用的纯色占位（v1.0.82：深蓝紫渐变，与 PosterFallback 同款）。 */
 @Composable
 fun PosterPlaceholder() {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(DarkGradientStops)))
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant))
 }
 
 /**
@@ -1170,12 +1170,7 @@ fun HomeScreen(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { confirmLink() }),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
+colors = videoTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             },

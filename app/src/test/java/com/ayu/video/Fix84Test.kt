@@ -69,7 +69,7 @@ class Fix84Test {
         assertEquals(DarkBackground.red, DarkBackground.green, 0.0001f)
         assertEquals(DarkBackground.green, DarkBackground.blue, 0.0001f)
         assertTrue(DarkBackground.red <= 0x20 / 255f)
-        assertEquals(Color(0xFF121212), DarkBackground)
+        assertEquals(Color.Black, DarkBackground)
     }
 
     // ---------- (6) 确认框实底 ----------
@@ -77,8 +77,8 @@ class Fix84Test {
     @Test
     fun solidDialogColor() {
         // v1.0.85：全实底太实，改轻透 90%（见 Fix85Test）。
-        assertEquals(Color(0xE6FFFFFF), dialogContainerColor(false))
-        assertEquals(Color(0xE61C1C1E), dialogContainerColor(true))
+        assertEquals(Color.White, dialogContainerColor(false))
+        assertEquals(Color(0xFF1F1F22), dialogContainerColor(true))
     }
 
     // ---------- (3) 恢复感知选集 ----------

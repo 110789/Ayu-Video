@@ -1,24 +1,17 @@
 package com.ayu.video
 
-import android.os.Build
-import android.view.WindowManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
 
 /**
  * v1.0.25 液态玻璃统一语言（用户：全界面一种玻璃、效果加重、不要几种
@@ -54,10 +47,10 @@ import androidx.compose.ui.window.DialogWindowProvider
 @Composable
 fun Modifier.glassSurface(shape: Shape): Modifier {
     val g = LocalGlass.current
+    // v1.0.122 KSU 轮廓：卡片平铺实底（浅白/深灰），不再渐变、不画描边。
     return this
         .clip(shape)
-        .background(Brush.verticalGradient(listOf(g.top, g.bottom)))
-        .border(1.dp, g.border, shape)
+        .background(g.card)
 }
 
 /**
@@ -94,10 +87,10 @@ fun Modifier.navGlassSurface(shape: Shape): Modifier {
 @Composable
 fun Modifier.glassWeakSurface(shape: Shape): Modifier {
     val g = LocalGlass.current
+    // v1.0.122：卡内弱面用灰面分层（surfaceVariant），无描边。
     return this
         .clip(shape)
-        .background(g.bottom)
-        .border(1.dp, g.border, shape)
+        .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
 }
 
 /**
@@ -129,27 +122,8 @@ fun Modifier.plainTopBar(): Modifier {
  * DarkGradientStops 只留给海报占位用（Screens.kt / MyScreen.kt）。
  */
 fun Modifier.liquidGlassPageBackground(dark: Boolean): Modifier {
-    if (!dark) return background(Color.White)
+    if (!dark) return background(LightBackground)
     return background(DarkBackground)
-}
-
-/** 弹窗窗口背景真模糊（Android 12+ 系统合成器做，不占主线程）。
- * 必须在弹窗窗口的 composition 里调（Dialog 的内容就是）；低版本或
- * 拿不到窗口时静默跳过。 */
-@Composable
-fun DialogBlurEffect(radius: Int = 20) {
-    val view = LocalView.current
-    SideEffect {
-        try {
-            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.setBackgroundBlurRadius(radius)
-                window.setDimAmount(0.3f)
-            }
-        } catch (_: Exception) {
-        }
-    }
 }
 
 /**
@@ -187,7 +161,7 @@ fun GlassAlertDialog(
         confirmButton = confirmButton,
         dismissButton = dismissButton,
         title = {
-            DialogBlurEffect()
+            // v1.0.123 KSU：弹窗实底，不再窗口模糊/透出海报。
             title()
         },
         text = text,

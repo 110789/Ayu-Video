@@ -399,7 +399,7 @@ fun ChallengeVerifyDialog(prompt: ChallengeVerifier.VerifyPrompt) {
         // v1.0.85：底改轻透（dialogContainerColor，90% 不透明，与
         // GlassAlertDialog 默认底同款）——透一点但字不叠；只改底的
         // 透明度，描边与窗口真模糊不动。播放器弹窗不走这里。
-        DialogBlurEffect()
+        // v1.0.123 KSU：弹窗实底，不再窗口模糊/透出海报。
         Surface(
             // v1.0.82 玻璃：弹窗圆角改 GlassSheetRadius（24dp，预览弹窗值），不再是 28dp。
             shape = RoundedCornerShape(GlassSheetRadius),

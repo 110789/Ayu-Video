@@ -17,8 +17,8 @@ android {
         applicationId = "com.ayu.video"
         minSdk = 26
         targetSdk = 37
-        versionCode = 121
-        versionName = "1.0.120"
+        versionCode = 124
+        versionName = "1.0.123"
         // v1.0.31：Ijk 已整包移除（见下）；只留 arm64-v8a 一个 ABI
         // （quickjs-android 的 .so 也只留 arm64，包瘦、用户手机就是 arm64）。
         ndk {

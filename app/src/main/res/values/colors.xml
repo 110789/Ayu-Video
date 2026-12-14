@@ -6,5 +6,5 @@
          v1.0.70：与启动画面底色对齐——浅色取启动画面底 #F6F6F8（旧值 #F2F3F7
          只差一线，仍换掉，免得首帧与启动画面之间有一道色差）；深色取启动画面
          渐变顶色 #0B1D3A（旧值 #101013 是灰黑，与夜色渐变反差明显）。 -->
-    <color name="launch_background">#FFF6F6F8</color>
+    <color name="launch_background">#FFF7F7F7</color>
 </resources>

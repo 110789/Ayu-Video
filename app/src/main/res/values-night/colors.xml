@@ -2,5 +2,5 @@
 <resources>
     <!-- v1.0.70：与启动画面深色渐变顶色 #0B1D3A 对齐（旧值 #101013 是灰黑，
          冷启动首帧与夜色渐变反差明显，是一闪的来源之一）。 -->
-    <color name="launch_background">#FF0B1D3A</color>
+    <color name="launch_background">#FF000000</color>
 </resources>

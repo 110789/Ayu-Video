@@ -28,6 +28,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -724,7 +726,7 @@ fun SpiderDialogPrompt(prompt: DialogHost.DialogPrompt) {
         // v1.0.85：底改轻透（dialogContainerColor，90% 不透明，与
         // GlassAlertDialog 默认底同款）——透一点但字不叠；只改底的
         // 透明度，描边与窗口真模糊不动。播放器弹窗不走这里。
-        DialogBlurEffect()
+        // v1.0.123 KSU：弹窗实底，不再窗口模糊/透出海报。
         Surface(
             // v1.0.82 玻璃：弹窗圆角改 GlassSheetRadius（24dp，预览弹窗值），不再是 28dp。
             shape = androidx.compose.foundation.shape.RoundedCornerShape(GlassSheetRadius),
@@ -883,6 +885,7 @@ private fun DialogInputField(
                     isError = input.error != null,
                     enabled = enabled,
                     trailingIcon = { Text("▾", textAlign = TextAlign.Center) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, focusedBorderColor = MaterialTheme.colorScheme.primary, unfocusedBorderColor = Color.Transparent, disabledBorderColor = Color.Transparent),
                     modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { expanded = true },
                 )
                 DropdownMenu(
@@ -890,6 +893,8 @@ private fun DialogInputField(
                     onDismissRequest = { expanded = false },
                     // v1.0.85：非播放器弹出菜单统一轻透底（90%）。
                     containerColor = dialogContainerColor(resolveIsDark()),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
                 ) {
                     for (choice in def.options) {
                         DropdownMenuItem(
@@ -919,6 +924,7 @@ private fun DialogInputField(
                 isError = input.error != null,
                 enabled = enabled,
                 trailingIcon = { Text("▾", textAlign = TextAlign.Center) },
+                colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, focusedBorderColor = MaterialTheme.colorScheme.primary, unfocusedBorderColor = Color.Transparent, disabledBorderColor = Color.Transparent),
                 modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { onMultiSelect(input) },
             )
         }
@@ -945,6 +951,7 @@ private fun DialogInputField(
                 minLines = if (def.type == "textarea") 3 else 1,
                 keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                 visualTransformation = if (def.type == "password") PasswordVisualTransformation() else VisualTransformation.None,
+                colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, focusedBorderColor = MaterialTheme.colorScheme.primary, unfocusedBorderColor = Color.Transparent, disabledBorderColor = Color.Transparent),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

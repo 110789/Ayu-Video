@@ -1,5 +1,7 @@
 package com.ayu.video
 
+/** v1.0.122 KSU 轮廓：排版与操作不变，只换表面语言——浅色 #F7F7F7 灰底 + 纯白卡、无卡片描边、黑标题/灰副字、蓝色强调与原蓝色胶囊底栏；深色纯黑底 + #1F1F22 卡、无描边、白标题/灰副字。播放器与压在视频上的浮层不变。 */
+
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
@@ -90,24 +92,20 @@ import androidx.compose.ui.unit.sp
  */
 
 // ---------- 固定色板（唯一的十六进制出处） ----------
-/** 液态玻璃渐变底（预览 --app-bg）：浅色四档、深色四档；纵向渐变。 */
-val DarkGradientStops = listOf(
-    Color(0xFF0D1440), Color(0xFF1A1250), Color(0xFF2A1160), Color(0xFF33135F),
-)
 /** 光晕三团（预览 orb，径向渐变至透明，静态画一次）：蓝/紫/粉。 */
-val DarkBackground = Color(0xFF121212)
-val DarkCard = Color(0x1AFFFFFF)
-val DarkOverlay = Color(0x29FFFFFF)
-val DarkText = Color(0xFFEEF1FF)
-val DarkSecondaryText = Color(0xFFA9B2D8)
+val DarkBackground = Color(0xFF000000)
+val DarkCard = Color(0xFF1F1F22)
+val DarkOverlay = Color(0xFF2A2A2E)
+val DarkText = Color(0xFFFFFFFF)
+val DarkSecondaryText = Color(0xFFA7A7AD)
 val DarkPrimary = Color(0xFF8AB4F8)
 val DarkOnPrimary = Color(0xFF0D1440)
 
-val LightBackground = Color.White
-val LightCard = Color(0x85FFFFFF)
-val LightOverlay = Color(0xADFFFFFF)
-val LightText = Color(0xFF1C2440)
-val LightSecondaryText = Color(0xFF4D5878)
+val LightBackground = Color(0xFFF7F7F7)
+val LightCard = Color(0xFFFFFFFF)
+val LightOverlay = Color(0xFFEFEFF2)
+val LightText = Color(0xFF111111)
+val LightSecondaryText = Color(0xFF66666C)
 val LightPrimary = Color(0xFF2F6BFF)
 val LightOnPrimary = Color(0xFFFFFFFF)
 
@@ -116,8 +114,8 @@ val LightOnPrimary = Color(0xFFFFFFFF)
 val LightSelectedText = Color(0xFF2F6BFF)
 val DarkSelectedText = Color(0xFF8AB4F8)
 /** 选中态底：强调色浅底（浅 rgba(47,107,255,0.14) / 深 rgba(138,180,248,0.16)）。 */
-val LightSelectedBg = Color(0x242F6BFF)
-val DarkSelectedBg = Color(0x298AB4F8)
+val LightSelectedBg = Color(0xFFE3ECFF)
+val DarkSelectedBg = Color(0xFF26344D)
 
 /** 成功 / 警告语义色（M3 没有这两个槽位，深浅两套，对比度见 ThemeContrastTest，均 ≥4.5:1）。
  * v1.0.82：浅色成功色加深到 #0F6239——旧 #157347 在新蓝紫渐变底上
@@ -158,34 +156,34 @@ val PosterBadgeBackground: Color get() = VideoGlassFill
  * weak 34% / 边框白 65%；深色 glass 白 10% / strong 16% /
  * weak 7% / 边框白 18%。
  */
-val LightGlassCard = Color(0x85FFFFFF)
-val DarkGlassCard = Color(0x1AFFFFFF)
+val LightGlassCard = Color(0xFFFFFFFF)
+val DarkGlassCard = Color(0xFF1F1F22)
 /** 导航玻璃填充：与卡片同款玻璃（预览 .bottomnav 用 --glass；旧的
  * 浅色 85% 白 / 深色 88% #222228 实底已删）。 */
-val LightGlassNav = Color(0x85FFFFFF)
-val DarkGlassNav = Color(0x1AFFFFFF)
+val LightGlassNav = Color(0xFFFFFFFF)
+val DarkGlassNav = Color(0xFF1F1F22)
 /** 导航描边：与玻璃边框同款（浅灰 rgba(60,60,67,0.12) / 深白 18%；
  * v1.0.83：浅色改浅灰——白底上白 65% 描边看不见，卡片没轮廓）。 */
-val LightNavBorder = Color(0x1F3C3C43)
-val DarkNavBorder = Color(0x2EFFFFFF)
+val LightNavBorder = Color.Transparent
+val DarkNavBorder = Color.Transparent
 /** 玻璃渐变：浅色上亮 68% → 下透 34%；深色上亮 16% → 下透 7%。 */
-val LightGlassTop = Color(0xADFFFFFF)
-val LightGlassBottom = Color(0x57FFFFFF)
-val DarkGlassTop = Color(0x29FFFFFF)
-val DarkGlassBottom = Color(0x12FFFFFF)
+val LightGlassTop = Color(0xFFFFFFFF)
+val LightGlassBottom = Color(0xFFFFFFFF)
+val DarkGlassTop = Color(0xFF1F1F22)
+val DarkGlassBottom = Color(0xFF1F1F22)
 /** 玻璃边框（v1.0.83：浅色改浅灰 rgba(60,60,67,0.12)，与 LightNavBorder
  * 同款——白底上白 65% 描边看不见；深色仍白 18%）。 */
-val LightGlassBorder = Color(0x1F3C3C43)
-val DarkGlassBorder = Color(0x2EFFFFFF)
+val LightGlassBorder = Color.Transparent
+val DarkGlassBorder = Color.Transparent
 /** 非播放器弹窗轻透底（v1.0.85：用户要求可以透一点、不要太透）——
  * 浅白 90% / 深 #1C1C1E 90%，带一点磨砂感但字仍清晰；播放器内
  * 弹窗/面板不走这组色，保持原样。 */
-val TranslucentDialogLight = Color(0xE6FFFFFF)
-val TranslucentDialogDark = Color(0xE61C1C1E)
+val TranslucentDialogLight = Color(0xFFFFFFFF)
+val TranslucentDialogDark = Color(0xFF1F1F22)
 /** 玻璃内次要文字（预览 --glass-sub）：浅 rgba(28,36,64,0.62) /
  * 深 rgba(226,232,255,0.66)。 */
-val LightGlassSub = Color(0x9E1C2440)
-val DarkGlassSub = Color(0xA8E2E8FF)
+val LightGlassSub = Color(0xFF66666C)
+val DarkGlassSub = Color(0xFFA7A7AD)
 /** 播放器与直播压在视频上的深色玻璃（预览 --vglass，两套主题同一值）：
  * rgba(14,16,34,0.42)，边框白 22%，文字白，次要白 78%。 */
 val VideoGlassFill = Color(0x6B0E1022)
@@ -225,33 +223,79 @@ val LocalAppColors = staticCompositionLocalOf { AppSemanticColors(SuccessLight, 
 fun fixedDarkColorScheme(): ColorScheme = darkColorScheme(
     primary = DarkPrimary,
     onPrimary = DarkOnPrimary,
+    primaryContainer = DarkSelectedBg,
+    onPrimaryContainer = DarkPrimary,
+    inversePrimary = LightPrimary,
+    secondary = DarkPrimary,
+    onSecondary = DarkOnPrimary,
+    secondaryContainer = DarkSelectedBg,
+    onSecondaryContainer = DarkSelectedText,
+    tertiary = DarkPrimary,
+    onTertiary = DarkOnPrimary,
+    tertiaryContainer = DarkOverlay,
+    onTertiaryContainer = DarkText,
     background = DarkBackground,
     onBackground = DarkText,
     surface = DarkCard,
     onSurface = DarkText,
     surfaceVariant = DarkOverlay,
     onSurfaceVariant = DarkSecondaryText,
-    secondaryContainer = DarkSelectedBg,
-    onSecondaryContainer = DarkSelectedText,
+    surfaceTint = Color.Transparent,
+    inverseSurface = Color.White,
+    inverseOnSurface = Color.Black,
     error = ErrorDark,
     onError = Color(0xFF601410),
-    outline = DarkGlassBorder,
+    errorContainer = Color(0xFF3A1D1D),
+    onErrorContainer = ErrorDark,
+    outline = Color(0xFF3A3A3F),
+    outlineVariant = Color(0xFF3A3A3F),
+    scrim = Color.Black,
+    surfaceBright = DarkCard,
+    surfaceDim = DarkBackground,
+    surfaceContainer = DarkCard,
+    surfaceContainerHigh = DarkCard,
+    surfaceContainerHighest = DarkOverlay,
+    surfaceContainerLow = DarkBackground,
+    surfaceContainerLowest = DarkBackground,
 )
 
 fun fixedLightColorScheme(): ColorScheme = lightColorScheme(
     primary = LightPrimary,
     onPrimary = LightOnPrimary,
+    primaryContainer = LightSelectedBg,
+    onPrimaryContainer = LightPrimary,
+    inversePrimary = DarkPrimary,
+    secondary = LightPrimary,
+    onSecondary = LightOnPrimary,
+    secondaryContainer = LightSelectedBg,
+    onSecondaryContainer = LightSelectedText,
+    tertiary = LightPrimary,
+    onTertiary = LightOnPrimary,
+    tertiaryContainer = LightOverlay,
+    onTertiaryContainer = LightText,
     background = LightBackground,
     onBackground = LightText,
     surface = LightCard,
     onSurface = LightText,
     surfaceVariant = LightOverlay,
     onSurfaceVariant = LightSecondaryText,
-    secondaryContainer = LightSelectedBg,
-    onSecondaryContainer = LightSelectedText,
+    surfaceTint = Color.Transparent,
+    inverseSurface = LightText,
+    inverseOnSurface = Color.White,
     error = ErrorLight,
-    onError = Color(0xFFFFFFFF),
-    outline = LightGlassBorder,
+    onError = Color.White,
+    errorContainer = Color(0xFFFDECEA),
+    onErrorContainer = Color(0xFF7A1F1A),
+    outline = Color(0xFFD8D8DE),
+    outlineVariant = Color(0xFFD8D8DE),
+    scrim = Color.Black,
+    surfaceBright = LightCard,
+    surfaceDim = LightBackground,
+    surfaceContainer = LightCard,
+    surfaceContainerHigh = LightCard,
+    surfaceContainerHighest = LightOverlay,
+    surfaceContainerLow = LightBackground,
+    surfaceContainerLowest = LightCard,
 )
 
 /** 当前是否深色：主题设置（跟随系统/浅色/深色）+ 系统深浅，实时生效。 */
@@ -293,12 +337,6 @@ fun appSemanticColors(dark: Boolean): AppSemanticColors =
 // （app/src/mobile/）layout / styles / colors / drawable 里写死的值；
 // 取自动态取色的槽位注明 attr 名与咱们的固定映射。
 
-/** 启动品牌字渐变：强调色 → #B06BFF（v1.0.82 玻璃预览 .splash .ayu：
- * linear-gradient(120deg, var(--accent) 5%, #b06bff 95%)；旧浅蓝起点
- * FongMiSplashBrandStart 与旧启动底 FongMiSplashBackground（#141218）
- * 已随玻璃启动页删掉，零引用）。
- * 启动底现走 liquidGlassPageBackground（Glass.kt），不跟深浅固定值。 */
-val FongMiSplashBrandEnd = Color(0xFFB06BFF)
 /** 播放器操作行文字色：v1.0.82 按玻璃预览分深浅——浅 #F5C400 /
  * 深 #FFE14D（旧 #FFEB3B 两套同一值已删）；只出现在播放器操作行。 */
 val FongMiControlYellow = Color(0xFFF5C400)

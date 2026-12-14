@@ -10,9 +10,9 @@ class Fix85Test {
 
     @Test
     fun dialogLightTranslucent() {
-        assertEquals(Color(0xE6FFFFFF), dialogContainerColor(false))
-        assertEquals(Color(0xE61C1C1E), dialogContainerColor(true))
-        assertTrue(dialogContainerColor(false).alpha in 0.85f..0.92f)
+        assertEquals(Color.White, dialogContainerColor(false))
+        assertEquals(Color(0xFF1F1F22), dialogContainerColor(true))
+        assertTrue(dialogContainerColor(false).alpha == 1f && dialogContainerColor(true).alpha == 1f)
     }
 
     @Test

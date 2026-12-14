@@ -18,21 +18,21 @@ class Fix82Test {
         // 预览 --glass 浅色：白 52%（卡）、上亮 68% / 下透 34%、描边浅灰。
         // v1.0.83：浅色整页底改纯白，白 65% 描边在白底上看不见，描边改浅灰
         // rgba(60,60,67,0.12)；卡/渐变填充与次要文字不动。
-        assertEquals(Color(0x85FFFFFF), LightGlassCard)
-        assertEquals(Color(0xADFFFFFF), LightGlassTop)
-        assertEquals(Color(0x57FFFFFF), LightGlassBottom)
-        assertEquals(Color(0x1F3C3C43), LightGlassBorder)
-        assertEquals(Color(0x9E1C2440), LightGlassSub)
+        assertEquals(Color.White, LightGlassCard)
+        assertEquals(Color.White, LightGlassTop)
+        assertEquals(Color.White, LightGlassBottom)
+        assertEquals(Color.Transparent, LightGlassBorder)
+        assertEquals(Color(0xFF66666C), LightGlassSub)
     }
 
     @Test
     fun glassTokens_dark() {
         // 预览 --glass 深色：白 10%（卡）、上亮 16% / 下透 7%、描边白 18%。
-        assertEquals(Color(0x1AFFFFFF), DarkGlassCard)
-        assertEquals(Color(0x29FFFFFF), DarkGlassTop)
-        assertEquals(Color(0x12FFFFFF), DarkGlassBottom)
-        assertEquals(Color(0x2EFFFFFF), DarkGlassBorder)
-        assertEquals(Color(0xA8E2E8FF), DarkGlassSub)
+        assertEquals(Color(0xFF1F1F22), DarkGlassCard)
+        assertEquals(Color(0xFF1F1F22), DarkGlassTop)
+        assertEquals(Color(0xFF1F1F22), DarkGlassBottom)
+        assertEquals(Color.Transparent, DarkGlassBorder)
+        assertEquals(Color(0xFFA7A7AD), DarkGlassSub)
     }
 
     @Test
@@ -47,11 +47,9 @@ class Fix82Test {
     fun glassTokens_pageGradientAndRadius() {
         // 深色仍是深蓝紫四档渐变底；卡圆角 20dp、弹窗 24dp。
         // v1.0.83：浅色整页底改纯白，不再有蓝紫渐变，LightGradientStops 已删除。
-        assertEquals(Color.White, LightBackground)
-        assertEquals(
-            listOf(Color(0xFF0D1440), Color(0xFF1A1250), Color(0xFF2A1160), Color(0xFF33135F)),
-            DarkGradientStops,
-        )
+        assertEquals(Color(0xFFF7F7F7), LightBackground)
+        assertEquals(Color.Black, DarkBackground)
+        assertEquals(Color(0xFF1F1F22), DarkCard)
         assertEquals(20.dp, GlassCardRadius)
         assertEquals(24.dp, GlassSheetRadius)
     }

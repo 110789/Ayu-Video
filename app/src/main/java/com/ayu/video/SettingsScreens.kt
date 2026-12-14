@@ -106,11 +106,11 @@ import java.net.UnknownHostException
 @Composable
 /** 输入框配色（v1.0.23：去掉 private，直播页“导入直播源”弹窗共用同一套输入框样式）。 */
 internal fun videoTextFieldColors() = TextFieldDefaults.colors(
-    focusedContainerColor = MaterialTheme.colorScheme.surface,
-    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-    disabledContainerColor = MaterialTheme.colorScheme.surface,
-    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-    unfocusedIndicatorColor = MaterialTheme.colorScheme.outline,
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    focusedIndicatorColor = Color.Transparent,
+    unfocusedIndicatorColor = Color.Transparent,
 )
 
 /** 设置里的开关行（标题 + Switch）。
@@ -985,7 +985,7 @@ private fun ModuleCard(
                     .background(glyphColor, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(glyph, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(glyph, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -1079,12 +1079,7 @@ private fun ModuleManageCards(
         Switch(checked = autoCheck, onCheckedChange = { AppSettings.setModuleAutoCheck(it) })
     }
 
-    val glyphs = mapOf(
-        "quickjs" to ("JS" to Color(0xFFD9A400)),
-        "python" to ("Py" to Color(0xFF3776AB)),
-        "node" to ("N" to Color(0xFF3C873A)),
-        "thunder" to ("TH" to Color(0xFF6C4BD8)),
-    )
+    val glyphs = mapOf("quickjs" to "JS", "python" to "Py", "node" to "N", "thunder" to "TH")
     ModuleUpdate.MODULES.forEach { def ->
         val installed = remember(def.id, refreshTick) {
             ModuleUpdate.installedVersion(ctx, def.packageName)
@@ -1106,7 +1101,7 @@ private fun ModuleManageCards(
             "thunder" -> "内置磁力引擎，边下边播"
             else -> "蜘蛛脚本随源自动更新"
         }
-        val (glyph, color) = glyphs[def.id] ?: (def.id.take(2).uppercase() to Color.Gray)
+        val glyph = glyphs[def.id] ?: def.id.take(2).uppercase()
         val (checked, onToggle) = when (def.id) {
             "quickjs" -> jsEnabled to onJsToggle
             "python" -> pyEnabled to { v: Boolean -> AppSettings.setPyEnabled(v) }
@@ -1119,7 +1114,7 @@ private fun ModuleManageCards(
         }
         ModuleCard(
             glyph = glyph,
-            glyphColor = color,
+            glyphColor = MaterialTheme.colorScheme.surfaceVariant,
             name = def.name,
             versionText = versionText,
             statusText = statusMap[def.id] ?: defaultStatus,
@@ -1360,7 +1355,7 @@ fun ExtensionsSettings() {
             // v1.0.82 玻璃：描边钮改玻璃（弱玻璃底 + 玻璃描边），主按钮仍是强调色实心。
             OutlinedButton(
                 onClick = { removeConfirm = true },
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = LocalGlass.current.bottom),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 border = BorderStroke(1.dp, LocalGlass.current.border),
             ) {
                 Text("移除解密包", fontSize = 14.sp, color = MaterialTheme.colorScheme.error)
@@ -1373,14 +1368,14 @@ fun ExtensionsSettings() {
     ) {
         OutlinedButton(
             onClick = { jsonPicker.launch(arrayOf("application/json")) },
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = LocalGlass.current.bottom),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
             border = BorderStroke(1.dp, LocalGlass.current.border),
         ) {
             Text("选 decryptor.json", fontSize = 13.sp)
         }
         OutlinedButton(
             onClick = { jarPicker.launch(arrayOf("application/java-archive", "application/zip")) },
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = LocalGlass.current.bottom),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
             border = BorderStroke(1.dp, LocalGlass.current.border),
         ) {
             Text("选 decryptor.jar", fontSize = 13.sp)
@@ -1934,7 +1929,7 @@ fun SourcesView(onPlayUrl: (String, String) -> Unit, initialTab: String = "json"
                 Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                     // v1.0.82 玻璃：tab 选中态改强调色实心 + onPrimary 字（不再用
                     // 次容器色），未选中改弱玻璃底 + 玻璃描边（不再用透明底 + outline）。
-                    .background(if (sel) MaterialTheme.colorScheme.primary else LocalGlass.current.bottom)
+                    .background(if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                     .border(1.dp, if (sel) Color.Transparent else LocalGlass.current.border, RoundedCornerShape(14.dp))
                     .clickable { tab = key }
                     .padding(vertical = 10.dp),
@@ -1998,7 +1993,7 @@ fun SourcesView(onPlayUrl: (String, String) -> Unit, initialTab: String = "json"
             OutlinedButton(
                 enabled = !busy,
                 // v1.0.82 玻璃：描边钮改玻璃（弱玻璃底 + 玻璃描边，与 Guard 页同款）。
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = LocalGlass.current.bottom),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 border = BorderStroke(1.dp, LocalGlass.current.border),
                 onClick = {
                     val u = cfgUrl.trim()
@@ -2030,7 +2025,7 @@ fun SourcesView(onPlayUrl: (String, String) -> Unit, initialTab: String = "json"
             OutlinedButton(
                 enabled = !busy,
                 // v1.0.82 玻璃：描边钮改玻璃（弱玻璃底 + 玻璃描边，与 Guard 页同款）。
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = LocalGlass.current.bottom),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 border = BorderStroke(1.dp, LocalGlass.current.border),
                 onClick = { filePicker.launch("*/*") },
             ) { Text("选择本地文件") }

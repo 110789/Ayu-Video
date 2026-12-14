@@ -275,7 +275,7 @@ private fun HistoryPosterCard(
                     // 无海报垫底改深蓝紫渐变（与 PosterFallback 同款），
                     // 不再用 surfaceVariant 实底。
                     .border(1.dp, LocalGlass.current.border, RoundedCornerShape(16.dp))
-                    .background(Brush.verticalGradient(DarkGradientStops)),
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 if (cleanPic.isNotEmpty() && !thumbFailed) {
                     val req = ImageRequest.Builder(LocalContext.current).data(cleanPic)
@@ -308,7 +308,7 @@ private fun HistoryPosterCard(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Filled.PlayArrow, "无海报",
-                            tint = Color.White.copy(alpha = 0.6f),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(28.dp),
                         )
                     }
@@ -319,7 +319,7 @@ private fun HistoryPosterCard(
             LinearProgressIndicator(
                 progress = { historyProgressPercent(h.posMs, h.durMs) / 100f },
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = LocalGlass.current.bottom,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.fillMaxWidth().height(4.dp),
             )
             Text(
